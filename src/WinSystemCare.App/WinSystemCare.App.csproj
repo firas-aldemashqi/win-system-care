@@ -12,7 +12,9 @@
     <Product>أداة صيانة النظام</Product>
     <Description>أداة صيانة شاملة لنظام ويندوز متوافقة مع قارئ الشاشة NVDA</Description>
     <Version>1.0.0</Version>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
   </PropertyGroup>
 
   <ItemGroup>
