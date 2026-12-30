@@ -125,10 +125,10 @@ public sealed class BloatwarePanel : UserControl
         var list = NvdaHelper.CreateAccessibleListView(
             "جدول تطبيقات ويندوز المرفقة",
             "يعرض التطبيقات المرفقة وتصنيف الأمان النصي. مكونات النظام الأساسية محمية ومقفلة.");
-        list.Columns.Add("اسم التطبيق", 210);
-        list.Columns.Add("اسم الحزمة", 220);
+        list.Columns.Add("اسم التطبيق", 230);
         list.Columns.Add("مستوى الأمان", 110);
         list.Columns.Add("الوصف", 340);
+        list.Columns.Add("المعرّف التقني للحزمة", 210);
         list.SelectedIndexChanged += (_, _) => UpdateAppButtons();
 
         var bottom = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
@@ -226,9 +226,9 @@ public sealed class BloatwarePanel : UserControl
         foreach (var app in filtered)
         {
             var item = new ListViewItem(app.DisplayNameAr) { Tag = app };
-            item.SubItems.Add(app.PackageName);
             item.SubItems.Add(app.Safety.ToArabicLabel());
             item.SubItems.Add(app.DescriptionAr);
+            item.SubItems.Add(app.PackageName);
             _appsList.Items.Add(item);
         }
         _appsList.EndUpdate();

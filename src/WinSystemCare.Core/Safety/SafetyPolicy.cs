@@ -330,11 +330,58 @@ public static class SafetyPolicy
         }
 
         // أي تطبيق غير مصنف صراحةً يُعامل بحذر لحماية المستخدم
-        displayNameAr = packageName;
-        descriptionAr = "تطبيق مثبت في النظام؛ تحقق من وظيفته قبل حذفه.";
+        displayNameAr = CleanFallbackAppName(packageName);
+        descriptionAr = "تطبيق مثبت في النظام أو من متجر مايكروسوفت؛ تحقق من وظيفته قبل حذفه.";
         return SafetyDecision.Caution(
             "تطبيق غير مدرج في قائمة التطبيقات الثانوية المعروفة.",
-            $"التطبيق ({packageName}) غير مصنف كتطبيق ثانوي معتاد. تأكد أنك لا تحتاجه قبل الحذف.");
+            $"التطبيق ({displayNameAr}) غير مصنف كتطبيق ثانوي معتاد. تأكد أنك لا تحتاجه قبل الحذف.");
+    }
+
+    public static bool HasCuratedAppName(string packageName)
+    {
+        return KnownSafeBloatwareApps.ContainsKey(packageName) || CautionApps.ContainsKey(packageName);
+    }
+
+    /// <summary>
+    /// تنظيف اسم حزمة المتجر كحل أخير فقط إذا لم يتوفر الاسم الفعلي من StartApps أو AppxManifest،
+    /// بإزالة بادئات الناشر الرقمية/الست عشرية مثل 5319275A.WhatsAppDesktop -> WhatsApp Desktop.
+    /// </summary>
+    public static string CleanFallbackAppName(string packageName)
+    {
+        if (string.IsNullOrWhiteSpace(packageName))
+            return "تطبيق غير معروف";
+
+        var cleaned = packageName.Trim();
+
+        // إزالة بادئات مثل 5319275A. أو 22450PublisherName. أو 4DF9E0F8.
+        int dotIndex = cleaned.IndexOf('.');
+        if (dotIndex > 0 && dotIndex < cleaned.Length - 1)
+        {
+            var prefix = cleaned[..dotIndex];
+            bool startsWithDigit = char.IsDigit(prefix[0]);
+            bool isHexId = prefix.Length is >= 6 and <= 16 && prefix.All(c => Uri.IsHexDigit(c));
+            bool isGenericMicrosoftPrefix =
+                prefix.Equals("Microsoft", StringComparison.OrdinalIgnoreCase) ||
+                prefix.Equals("MicrosoftCorporationII", StringComparison.OrdinalIgnoreCase) ||
+                prefix.Equals("MicrosoftWindows", StringComparison.OrdinalIgnoreCase);
+
+            if (startsWithDigit || isHexId || isGenericMicrosoftPrefix)
+            {
+                cleaned = cleaned[(dotIndex + 1)..];
+            }
+        }
+
+        // إزالة أي بادئة رقمية ملتصقة في بداية الاسم المتبقي
+        cleaned = System.Text.RegularExpressions.Regex.Replace(cleaned, @"^[0-9A-Fa-f]{6,}[._-]*", string.Empty);
+        if (string.IsNullOrWhiteSpace(cleaned))
+            cleaned = packageName.Trim();
+
+        cleaned = cleaned.Replace('.', ' ').Replace('_', ' ');
+        // فصل الكلمات المركبة CamelCase بشكل لطيف لقارئ الشاشة (مثل WhatsAppDesktop -> WhatsApp Desktop)
+        cleaned = System.Text.RegularExpressions.Regex.Replace(cleaned, @"([a-z])([A-Z])", "$1 $2");
+        cleaned = System.Text.RegularExpressions.Regex.Replace(cleaned, @"\s+", " ").Trim();
+
+        return string.IsNullOrWhiteSpace(cleaned) ? packageName.Trim() : cleaned;
     }
 
     public static SafetyDecision EvaluateWindowsService(string serviceName, out string descriptionAr)

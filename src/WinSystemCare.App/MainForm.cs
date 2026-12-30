@@ -69,12 +69,14 @@ public sealed class MainForm : Form
 
         _sections = [_dashboardPanel, _storagePanel, _ramPanel, _bloatwarePanel, _settingsPanel];
 
-        // القائمة الجانبية (يمين النافذة في RTL)
+        // القائمة الجانبية: عند تفعيل RightToLeftLayout=true في WinForms يُعكس الإحداثي الأفقي،
+        // لذلك DockStyle.Left يضع القائمة فعلياً على يمين الشاشة.
         var navPanel = new Panel
         {
-            Dock = DockStyle.Right,
+            Dock = DockStyle.Left,
             Width = 235,
             Padding = new Padding(8),
+            TabIndex = 0,
             AccessibleName = "قائمة التنقل الرئيسية"
         };
 
@@ -124,6 +126,7 @@ public sealed class MainForm : Form
         {
             Dock = DockStyle.Fill,
             Padding = new Padding(4),
+            TabIndex = 1,
             AccessibleName = "منطقة محتوى القسم النشط"
         };
 

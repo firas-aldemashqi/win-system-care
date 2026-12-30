@@ -114,4 +114,46 @@ public sealed class SafetyPolicyTests
         Assert.Equal(SafetyLevel.Caution, decision.Level);
         Assert.True(decision.RequiresConfirmation);
     }
+
+    [Fact]
+    public void StoreAppDisplayName_PrefersRealStartAppName_OverNumericPackageName()
+    {
+        var resolved = WinSystemCare.Core.Services.BloatwareService.ResolveAppDisplayName(
+            packageName: "5319275A.WhatsAppDesktop",
+            packageFullName: "5319275A.WhatsAppDesktop_2.2400.0.0_x64__cv1g1gvanyjgm",
+            catalogDisplayNameAr: "WhatsApp Desktop",
+            hasCuratedCatalogName: false,
+            startAppName: "WhatsApp",
+            visualDisplayName: "ms-resource:AppDisplayName",
+            manifestDisplayName: "WhatsApp Desktop");
+
+        Assert.Equal("WhatsApp", resolved);
+    }
+
+    [Fact]
+    public void StoreAppDisplayName_FallsBackToManifestName_WhenStartAppMissing()
+    {
+        var resolved = WinSystemCare.Core.Services.BloatwareService.ResolveAppDisplayName(
+            packageName: "4DF9E0F8.Netflix",
+            packageFullName: "4DF9E0F8.Netflix_7.0.0.0_x64__mcm4njqhnhss8",
+            catalogDisplayNameAr: "Netflix",
+            hasCuratedCatalogName: false,
+            startAppName: null,
+            visualDisplayName: "Netflix",
+            manifestDisplayName: "ms-resource:AppTitle");
+
+        Assert.Equal("Netflix", resolved);
+    }
+
+    [Theory]
+    [InlineData("5319275A.WhatsAppDesktop", "Whats App Desktop")]
+    [InlineData("4DF9E0F8.Netflix", "Netflix")]
+    [InlineData("22450VyacheslavShatalov.MyCoolApp", "My Cool App")]
+    [InlineData("Microsoft.PowerToys", "Power Toys")]
+    public void CleanFallbackAppName_RemovesNumericAndHexStorePrefixes(string packageName, string expected)
+    {
+        var cleaned = SafetyPolicy.CleanFallbackAppName(packageName);
+
+        Assert.Equal(expected, cleaned);
+    }
 }

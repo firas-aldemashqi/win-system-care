@@ -233,6 +233,9 @@ public static class WindowsNative
         return hr == 0 || hr == unchecked((int)0x8000FFFF);
     }
 
+    [DllImport("shlwapi.dll", BestFitMapping = false, CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int SHLoadIndirectString(string pszSource, System.Text.StringBuilder pszOutBuf, int cchOutBuf, IntPtr ppvReserved);
+
     public static bool SendToRecycleBin(string path)
     {
         if (!OperatingSystem.IsWindows()) return false;
@@ -243,5 +246,53 @@ public static class WindowsNative
             fFlags = FofAllowUndo | FofNoConfirmation | FofSilent | FofNoErrorUi
         };
         return SHFileOperationW(ref fileOp) == 0 && !fileOp.fAnyOperationsAborted;
+    }
+
+    public static string? ResolveIndirectString(string indirectString)
+    {
+        if (!OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(indirectString))
+            return null;
+
+        var buffer = new System.Text.StringBuilder(512);
+        int hr = SHLoadIndirectString(indirectString, buffer, buffer.Capacity, IntPtr.Zero);
+        if (hr == 0)
+        {
+            var resolved = buffer.ToString().Trim();
+            if (!string.IsNullOrWhiteSpace(resolved) &&
+                !resolved.StartsWith("ms-resource:", StringComparison.OrdinalIgnoreCase))
+            {
+                return resolved;
+            }
+        }
+        return null;
+    }
+
+    public static string? ResolveAppxResourceString(string packageFullName, string packageName, string rawManifestDisplayName)
+    {
+        if (!OperatingSystem.IsWindows() ||
+            string.IsNullOrWhiteSpace(packageFullName) ||
+            string.IsNullOrWhiteSpace(rawManifestDisplayName))
+            return null;
+
+        if (!rawManifestDisplayName.StartsWith("ms-resource:", StringComparison.OrdinalIgnoreCase))
+            return rawManifestDisplayName.Trim();
+
+        var key = rawManifestDisplayName["ms-resource:".Length..].TrimStart('/');
+        var candidates = new List<string>
+        {
+            $"@{{{packageFullName}?{rawManifestDisplayName}}}",
+            $"@{{{packageFullName}?ms-resource://{packageName}/Resources/{key}}}",
+            $"@{{{packageFullName}?ms-resource://{packageName}/{key}}}",
+            $"@{{{packageFullName}?ms-resource:///Resources/{key}}}"
+        };
+
+        foreach (var candidate in candidates)
+        {
+            var resolved = ResolveIndirectString(candidate);
+            if (!string.IsNullOrWhiteSpace(resolved))
+                return resolved;
+        }
+
+        return null;
     }
 }

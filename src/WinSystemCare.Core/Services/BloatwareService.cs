@@ -1,5 +1,6 @@
 using System.Text.Json;
 using WinSystemCare.Core.Models;
+using WinSystemCare.Core.Native;
 using WinSystemCare.Core.Safety;
 
 namespace WinSystemCare.Core.Services;
@@ -19,13 +20,54 @@ public sealed class BloatwareService
         if (!OperatingSystem.IsWindows())
             return items;
 
+        // نجمع الأسماء الفعلية المعروضة للمستخدم من قائمة ابدأ (Get-StartApps) ومن AppxManifest.xml
         const string script = """
-            Get-AppxPackage | Where-Object { -not $_.IsFramework -and -not $_.NonRemovable } |
-            Select-Object Name, PackageFullName, Publisher, Version |
-            ConvertTo-Json -Compress
+            $startMap = @{}
+            try {
+                Get-StartApps | ForEach-Object {
+                    if ($_.AppID -match '^([^!]+)!') {
+                        $fam = $matches[1]
+                        if (-not $startMap.ContainsKey($fam) -and -not [string]::IsNullOrWhiteSpace($_.Name)) {
+                            $startMap[$fam] = [string]$_.Name
+                        }
+                    }
+                }
+            } catch {}
+
+            Get-AppxPackage | Where-Object { -not $_.IsFramework -and -not $_.NonRemovable } | ForEach-Object {
+                $pkg = $_
+                $startName = if ($pkg.PackageFamilyName -and $startMap.ContainsKey($pkg.PackageFamilyName)) { $startMap[$pkg.PackageFamilyName] } else { '' }
+                $manifestDisplay = ''
+                $visualDisplay = ''
+                try {
+                    if ($pkg.InstallLocation) {
+                        $manifestPath = Join-Path $pkg.InstallLocation 'AppxManifest.xml'
+                        if (Test-Path $manifestPath) {
+                            [xml]$xml = Get-Content -LiteralPath $manifestPath -Encoding UTF8 -ErrorAction SilentlyContinue
+                            if ($xml.Package.Properties.DisplayName) {
+                                $manifestDisplay = [string]$xml.Package.Properties.DisplayName
+                            }
+                            $appNode = $xml.Package.Applications.Application | Select-Object -First 1
+                            if ($appNode -and $appNode.VisualElements -and $appNode.VisualElements.DisplayName) {
+                                $visualDisplay = [string]$appNode.VisualElements.DisplayName
+                            }
+                        }
+                    }
+                } catch {}
+
+                [PSCustomObject]@{
+                    Name = [string]$pkg.Name
+                    PackageFullName = [string]$pkg.PackageFullName
+                    Publisher = [string]$pkg.Publisher
+                    Version = [string]$pkg.Version
+                    StartAppName = $startName
+                    ManifestDisplayName = $manifestDisplay
+                    VisualDisplayName = $visualDisplay
+                }
+            } | ConvertTo-Json -Compress
             """;
 
-        var res = await ProcessRunner.RunPowerShellAsync(script, cancellationToken, timeoutMs: 60_000);
+        var res = await ProcessRunner.RunPowerShellAsync(script, cancellationToken, timeoutMs: 90_000);
         if (!res.Success || string.IsNullOrWhiteSpace(res.StandardOutput))
             return items;
 
@@ -41,19 +83,31 @@ public sealed class BloatwareService
                 var fullName = el.TryGetProperty("PackageFullName", out var f) ? f.GetString() ?? string.Empty : string.Empty;
                 var publisher = el.TryGetProperty("Publisher", out var p) ? p.GetString() ?? string.Empty : string.Empty;
                 var version = el.TryGetProperty("Version", out var v) ? v.GetString() ?? string.Empty : string.Empty;
+                var startAppName = el.TryGetProperty("StartAppName", out var sa) ? sa.GetString() : null;
+                var manifestDisplay = el.TryGetProperty("ManifestDisplayName", out var md) ? md.GetString() : null;
+                var visualDisplay = el.TryGetProperty("VisualDisplayName", out var vd) ? vd.GetString() : null;
 
                 if (string.IsNullOrWhiteSpace(name))
                     continue;
 
-                var decision = SafetyPolicy.EvaluateAppPackage(name, out var displayNameAr, out var descAr);
+                var decision = SafetyPolicy.EvaluateAppPackage(name, out var catalogDisplayNameAr, out var descAr);
                 if (decision.Level == SafetyLevel.Protected && !includeProtected)
                     continue;
+
+                var bestDisplayName = ResolveAppDisplayName(
+                    name,
+                    fullName,
+                    catalogDisplayNameAr,
+                    SafetyPolicy.HasCuratedAppName(name),
+                    startAppName,
+                    visualDisplay,
+                    manifestDisplay);
 
                 items.Add(new WindowsAppItem
                 {
                     PackageName = name,
                     PackageFullName = fullName,
-                    DisplayNameAr = displayNameAr,
+                    DisplayNameAr = bestDisplayName,
                     DescriptionAr = descAr,
                     Publisher = publisher,
                     Version = version,
@@ -68,6 +122,68 @@ public sealed class BloatwareService
             .OrderBy(i => i.Safety)
             .ThenBy(i => i.DisplayNameAr, StringComparer.OrdinalIgnoreCase)
             .ToList();
+    }
+
+    /// <summary>
+    /// يختار أفضل اسم فعلي ومقروء للتطبيق بالتسلسل:
+    /// 1. الاسم العربي المعتمد لتطبيقات ويندوز المعروفة
+    /// 2. الاسم الفعلي من قائمة ابدأ (Get-StartApps)
+    /// 3. الاسم الفعلي من VisualElements / Properties في AppxManifest.xml (مع فك ms-resource عبر Windows API)
+    /// 4. تنظيف اسم الحزمة وإزالة البادئات الرقمية كحل أخير
+    /// </summary>
+    public static string ResolveAppDisplayName(
+        string packageName,
+        string packageFullName,
+        string catalogDisplayNameAr,
+        bool hasCuratedCatalogName,
+        string? startAppName,
+        string? visualDisplayName,
+        string? manifestDisplayName)
+    {
+        if (hasCuratedCatalogName && !string.IsNullOrWhiteSpace(catalogDisplayNameAr))
+            return catalogDisplayNameAr;
+
+        if (IsUsableDisplayName(startAppName))
+            return startAppName!.Trim();
+
+        foreach (var candidate in new[] { visualDisplayName, manifestDisplayName })
+        {
+            if (string.IsNullOrWhiteSpace(candidate))
+                continue;
+
+            var trimmed = candidate.Trim();
+            if (trimmed.StartsWith("ms-resource:", StringComparison.OrdinalIgnoreCase))
+            {
+                var resolved = WindowsNative.ResolveAppxResourceString(packageFullName, packageName, trimmed);
+                if (IsUsableDisplayName(resolved))
+                    return resolved!.Trim();
+            }
+            else if (IsUsableDisplayName(trimmed))
+            {
+                return trimmed;
+            }
+        }
+
+        return SafetyPolicy.CleanFallbackAppName(packageName);
+    }
+
+    private static bool IsUsableDisplayName(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return false;
+
+        var trimmed = value.Trim();
+        if (trimmed.StartsWith("ms-resource:", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        if (Guid.TryParse(trimmed, out _))
+            return false;
+
+        // تجاهل القيم التي ما زالت تشبه معرّف حزمة رقمي مثل 5319275A.WhatsAppDesktop
+        if (System.Text.RegularExpressions.Regex.IsMatch(trimmed, @"^[0-9A-Fa-f]{6,}\."))
+            return false;
+
+        return true;
     }
 
     public async Task<OperationOutcome> RemoveAppAsync(
