@@ -1,5 +1,6 @@
 using WinSystemCare.App.Accessibility;
 using WinSystemCare.App.Controls;
+using WinSystemCare.App.Dialogs;
 using WinSystemCare.Core.Models;
 using WinSystemCare.Core.Native;
 using WinSystemCare.Core.Services;
@@ -160,7 +161,7 @@ public sealed class MainForm : Form
 
         var shortcutsHint = new Label
         {
-            Text = "اختصارات سريعة:\nEnter / مسافة: فتح القسم\nF6: تبديل القائمة والمحتوى\nAlt+1..7: فتح قسم مباشر\nCtrl+Shift+R: حالة الرام\nCtrl+Alt+M: تنظيف الرام عالمياً",
+            Text = "اختصارات سريعة:\nEnter / مسافة: فتح القسم\nF6: تبديل القائمة والمحتوى\nAlt+1..7: فتح قسم مباشر\nCtrl+Shift+R: حالة الرام\nCtrl+Alt+M: تنظيف الرام السريع",
             Dock = DockStyle.Bottom,
             Height = 112,
             AccessibleName = "دليل الاختصارات"
@@ -194,7 +195,7 @@ public sealed class MainForm : Form
         Controls.Add(navPanel);
         Controls.Add(statusStrip);
 
-        // علبة النظام (System Tray)
+        // أيقونة الخلفية بجوار الساعة
         var trayMenu = new ContextMenuStrip { RightToLeft = RightToLeft.Yes };
         trayMenu.Items.Add("فتح أداة صيانة النظام", null, (_, _) => RestoreFromTray());
         trayMenu.Items.Add("تحسين الرام السريع الآن (Ctrl+Alt+M)", null, async (_, _) => await RunQuickTrayRamOptimizeAsync(announceViaNvda: true));
@@ -243,10 +244,10 @@ public sealed class MainForm : Form
                 Hide();
             }
 
-            // البحث التلقائي الهادئ عن التحديثات عند كل دخول للأداة (يعلن فقط إذا توفر إصدار أحدث)
+            // البحث التلقائي الهادئ عن التحديثات عند كل دخول للأداة (يعرض نافذة التحديث فقط إذا توفر إصدار أحدث)
             if (_settings.CheckForUpdatesOnStartup)
             {
-                _ = _aboutPanel.CheckForUpdatesAsync(silentIfUpToDate: true);
+                _ = CheckStartupUpdatesAsync(startMinimized);
             }
         };
 
@@ -257,7 +258,7 @@ public sealed class MainForm : Form
                 e.Cancel = true;
                 Hide();
                 _trayIcon.ShowBalloonTip(2500, "أداة صيانة النظام",
-                    "ما زالت الأداة تعمل في علبة النظام لمتابعة المجدول والاختصار العالمي Ctrl+Alt+M.",
+                    "ما زالت الأداة تعمل في الخلفية بجوار الساعة لمتابعة المجدول والاختصار السريع Ctrl+Alt+M.",
                     ToolTipIcon.Info);
             }
             else
@@ -269,6 +270,35 @@ public sealed class MainForm : Form
                 _trayIcon.Dispose();
             }
         };
+    }
+
+    private async Task CheckStartupUpdatesAsync(bool startMinimized)
+    {
+        var result = await _aboutPanel.CheckForUpdatesSilentlyAsync();
+        if (result == null || !result.Success || !result.IsUpdateAvailable || string.IsNullOrWhiteSpace(result.AssetDownloadUrl))
+            return;
+
+        if (IsDisposed || !IsHandleCreated)
+            return;
+
+        if (startMinimized || !Visible)
+        {
+            _trayIcon.ShowBalloonTip(3500, "تحديث جديد متاح",
+                $"يتوفر الإصدار {result.LatestTag} من أداة صيانة النظام. افتح الأداة ثم «حول» لتنزيله.",
+                ToolTipIcon.Info);
+            return;
+        }
+
+        if (UpdateAvailableDialog.PromptDownload(this, _aboutPanel.CurrentVersion, result))
+        {
+            _navList.SelectedIndex = 6;
+            ShowSection(6, moveFocusToContent: false, announce: false);
+            await _aboutPanel.OpenUpdatesPageAndStartDownloadAsync();
+        }
+        else
+        {
+            SetStatusAndAnnounce($"يتوفر تحديث جديد ({result.LatestTag}). يمكنك تنزيله لاحقاً من قسم «حول».", urgent: false);
+        }
     }
 
     private void RequestCleanExitForUpdate()
@@ -494,8 +524,8 @@ public sealed class MainForm : Form
             PurgeLowPriorityStandbyList = true
         }, _settings.ExcludedRamProcesses);
 
-        var msg = $"تنظيف الرام السريع: تم تحرير {ByteSizeFormatter.Format(res.FreedBytes)} وتقليص {res.TrimmedProcessCount} عملية.";
-        _logger.Append("الاختصار العالمي / علبة النظام", "تحسين الرام السريع", true, msg);
+        var msg = $"تنظيف الرام السريع: تم تحرير {ByteSizeFormatter.Format(res.FreedBytes)} من {res.TrimmedProcessCount} برنامج.";
+        _logger.Append("الاختصار السريع", "تحسين الرام السريع", true, msg);
 
         if (Visible)
         {
