@@ -237,7 +237,29 @@ public static class SafetyPolicy
         "Wcmsvc",
         "WlanSvc",
         "LanmanWorkstation",
-        "LanmanServer"
+        "LanmanServer",
+
+        // خدمات التحديثات والإشعارات والسمات (حماية للتحديثات وإمكانية الوصول)
+        "BITS",
+        "WpnService",
+        "Themes"
+    };
+
+    // خدمات نظام مهمة ليست في قائمة الخدمات الاختيارية المقترحة، لكن عند عرض جميع الخدمات تحصل على تحذير صريح بما سيتوقف
+    private static readonly Dictionary<string, (string DescAr, string WarningAr)> CautionSystemServices = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["iphlpsvc"] = (
+            "خدمة مساعد IP (IP Helper) لاتصالات IPv6 والأنفاق الشبكية.",
+            "تعطيل خدمة iphlpsvc سيوقف تقنيات اتصال IPv6 (مثل 6to4 وISATAP وTeredo) وقد يعطّل بعض اتصالات VPN وشبكات الألعاب."),
+        ["TermService"] = (
+            "خدمة سطح المكتب البعيد (Remote Desktop Services).",
+            "تعطيل خدمة TermService سيوقف الاتصال بسطح المكتب البعيد (RDP) وميزات الجلسات البعيدة."),
+        ["NcaSvc"] = (
+            "خدمة مساعد اتصال الشبكة (Network Connectivity Assistant).",
+            "تعطيل خدمة NcaSvc سيوقف مساعد حالة الاتصال لميزات DirectAccess وبعض الشبكات المؤسسية."),
+        ["CDPSvc"] = (
+            "خدمة منصة الأجهزة المتصلة (Connected Devices Platform).",
+            "تعطيل خدمة CDPSvc سيوقف سجل الحافظة المتزامن والمشاركة القريبة وربط الهاتف (Phone Link) والتزامن بين الأجهزة.")
     };
 
     // خدمات اختيارية معروفة وآمنة للتعطيل أو التحويل إلى يدوي
@@ -392,13 +414,40 @@ public static class SafetyPolicy
             return SafetyDecision.Protected("اسم خدمة غير صالح.");
         }
 
-        if (ProtectedServices.Contains(serviceName))
+        bool isPerUserPushNotification = serviceName.StartsWith("WpnUserService_", StringComparison.OrdinalIgnoreCase);
+        if (ProtectedServices.Contains(serviceName) || isPerUserPushNotification)
         {
-            descriptionAr = serviceName.Equals("Audiosrv", StringComparison.OrdinalIgnoreCase) ||
-                            serviceName.Equals("AudioEndpointBuilder", StringComparison.OrdinalIgnoreCase)
-                ? "خدمة الصوت الأساسية في ويندوز — محمية تلقائياً لضمان استمرار عمل قارئ الشاشة NVDA."
-                : "خدمة أساسية ضرورية لاستقرار ويندوز والشبكة والأمان.";
+            if (serviceName.Equals("Audiosrv", StringComparison.OrdinalIgnoreCase) ||
+                serviceName.Equals("AudioEndpointBuilder", StringComparison.OrdinalIgnoreCase))
+            {
+                descriptionAr = "خدمة الصوت الأساسية في ويندوز — محمية تلقائياً لضمان استمرار عمل قارئ الشاشة NVDA.";
+            }
+            else if (serviceName.Equals("BITS", StringComparison.OrdinalIgnoreCase))
+            {
+                descriptionAr = "خدمة النقل الذكي في الخلفية (BITS) — محمية لأن تعطيلها يوقف تنزيل تحديثات ويندوز وتطبيقات المتجر وتحديثات الحماية.";
+            }
+            else if (serviceName.Equals("WpnService", StringComparison.OrdinalIgnoreCase) || isPerUserPushNotification)
+            {
+                descriptionAr = "خدمة إشعارات ويندوز — محمية لأن تعطيلها يوقف إشعارات النظام والتطبيقات والتنبيهات المقروءة عبر NVDA.";
+            }
+            else if (serviceName.Equals("Themes", StringComparison.OrdinalIgnoreCase))
+            {
+                descriptionAr = "خدمة السمات في ويندوز (Themes) — محمية لأن تعطيلها يعطّل المظهر القياسي وأنماط التباين العالي لإمكانية الوصول.";
+            }
+            else
+            {
+                descriptionAr = "خدمة أساسية ضرورية لاستقرار ويندوز والشبكة والأمان.";
+            }
             return SafetyDecision.Protected(descriptionAr);
+        }
+
+        var cautionLookupName = serviceName.StartsWith("CDPUserSvc_", StringComparison.OrdinalIgnoreCase)
+            ? "CDPSvc"
+            : serviceName;
+        if (CautionSystemServices.TryGetValue(cautionLookupName, out var cautionSvc))
+        {
+            descriptionAr = cautionSvc.DescAr;
+            return SafetyDecision.Caution("خدمة نظام مهمة — تعطيلها يوقف ميزة محددة.", cautionSvc.WarningAr);
         }
 
         if (KnownOptionalServices.TryGetValue(serviceName, out var info))
@@ -465,7 +514,65 @@ public static class SafetyPolicy
                 $"تعطيل ({name}) من بدء التشغيل آمن للنظام لكنه سيوقف تشغيله تلقائياً عند الإقلاع حتى تفتحه يدوياً أو تعيد تفعيله.");
         }
 
-        return SafetyDecision.Safe("برنامج بدء تشغيل اختياري يمكن تعطيله بأمان لتسريع الإقلاع وتوفير الرام، مع إمكانية إعادة تفعيله لاحقاً.");
+        // قائمة معتمدة فقط للبرامج الثانوية المعروفة التي يمكن تعطيل بدء تشغيلها التلقائي بأمان
+        string[] knownSafeStartupPatterns =
+        [
+            "spotify",
+            "discord",
+            "steam",
+            "epicgameslauncher",
+            "epicwebhelper",
+            "telegram",
+            "whatsapp",
+            "viber",
+            "skype",
+            "zoom",
+            "slack",
+            "teams",
+            "utorrent",
+            "qbittorrent",
+            "bittorrent",
+            "idm",
+            "internet download manager",
+            "ccleaner",
+            "adobeupdater",
+            "adobearm",
+            "adobecc",
+            "acrotray",
+            "creative cloud",
+            "edgeupdate",
+            "microsoftedgeautolaunch",
+            "braveupdate",
+            "chrome_updater",
+            "opera",
+            "vlc",
+            "itunes",
+            "ituneshelper",
+            "gog galaxy",
+            "ea desktop",
+            "ubisoft",
+            "battle.net",
+            "riotclient",
+            "obs64",
+            "obs32",
+            "clipchamp",
+            "canva",
+            "notion",
+            "todoist",
+            "winamp",
+            "foobar2000",
+            "potplayer"
+        ];
+
+        if (knownSafeStartupPatterns.Any(p => combined.Contains(p, StringComparison.OrdinalIgnoreCase)))
+        {
+            return SafetyDecision.Safe("برنامج بدء تشغيل اختياري معروف يمكن تعطيله بأمان لتسريع الإقلاع وتوفير الرام، مع إمكانية إعادة تفعيله لاحقاً.");
+        }
+
+        // قاعدة أمان صارمة مثل الخدمات: أي عنصر بدء تشغيل غير معروف يُعامل بحذر ولا يُصنّف «آمن»
+        return SafetyDecision.Caution(
+            "عنصر بدء تشغيل غير معروف في القائمة المعتمدة.",
+            $"عنصر بدء التشغيل ({name}) غير مدرج ضمن البرامج الثانوية المعروفة. قد يكون مرتبطاً ببرنامج حماية أو تعريف عتاد أو أداة وصول؛ تأكد من وظيفته قبل تعطيله (سيُحفظ نسخ احتياطي لإعادة تفعيله لاحقاً).");
     }
 
     public static SafetyDecision EvaluateWin32Program(string displayName, string publisher)

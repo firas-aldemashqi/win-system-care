@@ -134,13 +134,13 @@ public sealed class SystemMaintenanceService
         var storageRes = await storageService.CleanCategoriesAsync(categories, settings.ExcludedStorageFolders, cancellationToken: cancellationToken);
         parts.Add($"تنظيف التخزين: تم تحرير {ByteSizeFormatter.Format(storageRes.FreedBytes)} ({storageRes.DeletedFilesCount} ملف)");
 
-        // 2. تحسين الرام السريع والآمن
+        // 2. تقليص الذاكرة النشطة للبرامج
         var ramRes = await ramService.OptimizeRamAsync(new RamCleanOptions
         {
             TrimWorkingSets = true,
             PurgeLowPriorityStandbyList = true
         }, settings.ExcludedRamProcesses, cancellationToken);
-        parts.Add($"تحسين الرام: تم تحرير {ByteSizeFormatter.Format(ramRes.FreedBytes)}");
+        parts.Add($"تقليص الرام ({ramRes.TrimmedProcessCount} برنامج): الاستهلاك من {ByteSizeFormatter.Format(ramRes.BeforeUsedBytes)} إلى {ByteSizeFormatter.Format(ramRes.AfterUsedBytes)} (أثر مؤقت)");
 
         // 3. إنعاش اتصال الإنترنت
         var dnsRes = await FlushDnsAsync(cancellationToken);

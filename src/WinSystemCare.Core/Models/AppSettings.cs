@@ -13,8 +13,12 @@ public sealed class AppSettings
     public int AutoRamCooldownMinutes { get; set; } = 15;
     public bool AutoRamNotifyViaScreenReader { get; set; } = false;
 
-    // الاختصار العالمي لتنظيف الرام من أي مكان (Ctrl+Alt+M)
+    // الاختصار العالمي لتقليص الرام من أي مكان (قابل للتخصيص، الافتراضي Ctrl+Alt+M)
     public bool GlobalRamHotkeyEnabled { get; set; } = true;
+    public bool GlobalRamHotkeyCtrl { get; set; } = true;
+    public bool GlobalRamHotkeyAlt { get; set; } = true;
+    public bool GlobalRamHotkeyShift { get; set; } = false;
+    public string GlobalRamHotkeyKey { get; set; } = "M";
 
     // البحث التلقائي عن التحديثات عند كل تشغيل للأداة
     public bool CheckForUpdatesOnStartup { get; set; } = true;

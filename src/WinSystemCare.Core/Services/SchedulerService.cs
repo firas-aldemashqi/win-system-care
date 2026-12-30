@@ -215,7 +215,7 @@ public sealed class SchedulerService
 
                 if (ramRes.WarningsAr.Count > 0)
                     hasWarnings = true;
-                summaryParts.Add($"تحسين الرام: تم تحرير {ByteSizeFormatter.Format(ramRes.FreedBytes)}");
+                summaryParts.Add($"تقليص الرام ({ramRes.TrimmedProcessCount} برنامج): من {ByteSizeFormatter.Format(ramRes.BeforeUsedBytes)} إلى {ByteSizeFormatter.Format(ramRes.AfterUsedBytes)} (أثر مؤقت)");
             }
 
             // 3. تحسين الأقراص

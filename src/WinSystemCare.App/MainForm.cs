@@ -27,8 +27,10 @@ public sealed class MainForm : Form
 
     private readonly ListBox _navList;
     private readonly Panel _contentHost;
+    private readonly Label _shortcutsHint;
     private readonly ToolStripStatusLabel _statusLabel;
     private readonly NotifyIcon _trayIcon;
+    private readonly ToolStripMenuItem _trayQuickRamMenuItem;
     private readonly System.Windows.Forms.Timer _silentRefreshTimer;
     private readonly System.Windows.Forms.Timer _autoRamMonitorTimer;
 
@@ -40,10 +42,12 @@ public sealed class MainForm : Form
     private readonly SettingsSchedulerPanel _settingsPanel;
     private readonly AboutPanel _aboutPanel;
     private readonly UserControl[] _sections;
+    private readonly string? _startupSettingsWarningAr;
 
     private DateTime _lastAutoRamRunUtc = DateTime.MinValue;
     private bool _allowRealClose;
     private bool _hotkeyRegistered;
+    private GlobalHotkeyRegistrationResult _hotkeyStatus;
     private int _activeSectionIndex = -1;
 
     public MainForm(
@@ -60,7 +64,8 @@ public sealed class MainForm : Form
         RestorePointService restorePointService,
         SchedulerService schedulerService,
         UpdateService updateService,
-        bool startMinimized = false)
+        bool startMinimized = false,
+        string? startupSettingsWarningAr = null)
     {
         _settingsStore = settingsStore;
         _settings = settings;
@@ -75,6 +80,18 @@ public sealed class MainForm : Form
         _restorePointService = restorePointService;
         _schedulerService = schedulerService;
         _updateService = updateService;
+        _startupSettingsWarningAr = startupSettingsWarningAr;
+
+        var initialSpec = GlobalHotkeyHelper.FromSettings(_settings);
+        _hotkeyStatus = new GlobalHotkeyRegistrationResult
+        {
+            Enabled = _settings.GlobalRamHotkeyEnabled,
+            Registered = false,
+            ConfiguredSpec = initialSpec,
+            StatusSummaryAr = _settings.GlobalRamHotkeyEnabled
+                ? $"الاختصار العالمي لتقليص الرام ({initialSpec.DisplayText}): لم يُسجَّل بعد."
+                : $"الاختصار العالمي لتقليص الرام ({initialSpec.DisplayText}): متوقف."
+        };
 
         NvdaHelper.ApplyRtlDefaults(this);
         Text = "أداة صيانة النظام";
@@ -86,7 +103,14 @@ public sealed class MainForm : Form
         KeyPreview = true;
 
         // بناء الأقسام السبعة الرئيسية
-        _dashboardPanel = new DashboardPanel(_ramService, _storageService, _maintenanceService, _logger, _settings, SetStatusAndAnnounce);
+        _dashboardPanel = new DashboardPanel(
+            _ramService,
+            _storageService,
+            _maintenanceService,
+            _logger,
+            _settings,
+            SetStatusAndAnnounce,
+            getHotkeyStatus: () => _hotkeyStatus);
         _storagePanel = new StoragePanel(_storageService, _settings, _settingsStore, _logger, SetStatusAndAnnounce);
         _ramPanel = new RamPanel(_ramService, _settings, _settingsStore, _logger, SetStatusAndAnnounce);
         _bloatwarePanel = new BloatwarePanel(_bloatwareService, _win32AppsService, _startupService, _restorePointService, _settings, _settingsStore, _logger, SetStatusAndAnnounce);
@@ -98,6 +122,7 @@ public sealed class MainForm : Form
             _logger,
             SetStatusAndAnnounce,
             onGlobalHotkeyChanged: ConfigureGlobalRamHotkey,
+            getGlobalHotkeyStatus: () => _hotkeyStatus,
             onSettingsReplaced: updated => { _ = _dashboardPanel.RefreshSummaryAsync(announce: false); });
         _aboutPanel = new AboutPanel(_updateService, _logger, SetStatusAndAnnounce, RequestCleanExitForUpdate);
 
@@ -159,9 +184,9 @@ public sealed class MainForm : Form
             }
         };
 
-        var shortcutsHint = new Label
+        _shortcutsHint = new Label
         {
-            Text = "اختصارات سريعة:\nEnter / مسافة: فتح القسم\nF6: تبديل القائمة والمحتوى\nAlt+1..7: فتح قسم مباشر\nCtrl+Shift+R: حالة الرام\nCtrl+Alt+M: تنظيف الرام السريع",
+            Text = BuildShortcutsHintText(_hotkeyStatus),
             Dock = DockStyle.Bottom,
             Height = 112,
             AccessibleName = "دليل الاختصارات"
@@ -169,7 +194,7 @@ public sealed class MainForm : Form
 
         navPanel.Controls.Add(_navList);
         navPanel.Controls.Add(navLabel);
-        navPanel.Controls.Add(shortcutsHint);
+        navPanel.Controls.Add(_shortcutsHint);
 
         _contentHost = new Panel
         {
@@ -198,7 +223,11 @@ public sealed class MainForm : Form
         // أيقونة الخلفية بجوار الساعة
         var trayMenu = new ContextMenuStrip { RightToLeft = RightToLeft.Yes };
         trayMenu.Items.Add("فتح أداة صيانة النظام", null, (_, _) => RestoreFromTray());
-        trayMenu.Items.Add("تحسين الرام السريع الآن (Ctrl+Alt+M)", null, async (_, _) => await RunQuickTrayRamOptimizeAsync(announceViaNvda: true));
+        _trayQuickRamMenuItem = new ToolStripMenuItem(
+            BuildTrayQuickRamMenuText(_hotkeyStatus),
+            null,
+            async (_, _) => await RunQuickTrayRamOptimizeAsync(announceViaNvda: true));
+        trayMenu.Items.Add(_trayQuickRamMenuItem);
         trayMenu.Items.Add(new ToolStripSeparator());
         trayMenu.Items.Add("خروج نهائي", null, (_, _) =>
         {
@@ -229,7 +258,7 @@ public sealed class MainForm : Form
         _autoRamMonitorTimer.Tick += async (_, _) => await CheckAutoRamThresholdAsync();
         _autoRamMonitorTimer.Start();
 
-        HandleCreated += (_, _) => ConfigureGlobalRamHotkey(_settings.GlobalRamHotkeyEnabled);
+        HandleCreated += (_, _) => ConfigureGlobalRamHotkey();
 
         Load += async (_, _) =>
         {
@@ -237,11 +266,34 @@ public sealed class MainForm : Form
             ShowSection(0, moveFocusToContent: false, announce: false);
             _navList.Focus();
             await _storagePanel.RefreshDrivesAsync();
+            _settingsPanel.RefreshHotkeyStatus();
 
             if (startMinimized)
             {
                 WindowState = FormWindowState.Minimized;
                 Hide();
+            }
+
+            if (!string.IsNullOrWhiteSpace(_startupSettingsWarningAr))
+            {
+                SetStatusAndAnnounce(_startupSettingsWarningAr, urgent: true);
+                if (startMinimized)
+                {
+                    _trayIcon.ShowBalloonTip(5000, "تنبيه في ملف الإعدادات", _startupSettingsWarningAr, ToolTipIcon.Warning);
+                }
+                else
+                {
+                    MessageBox.Show(this, _startupSettingsWarningAr, "تنبيه: مشكلة في قراءة ملف الإعدادات", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+            else if (_hotkeyStatus is { Enabled: true, Registered: false } && !string.IsNullOrWhiteSpace(_hotkeyStatus.ErrorMessageAr))
+            {
+                _logger.Append("الاختصار العالمي", "تسجيل الاختصار العالمي", false, _hotkeyStatus.ErrorMessageAr);
+                SetStatusAndAnnounce(_hotkeyStatus.ErrorMessageAr, urgent: true);
+                if (startMinimized)
+                {
+                    _trayIcon.ShowBalloonTip(4500, "تعذر تسجيل الاختصار العالمي", _hotkeyStatus.ErrorMessageAr, ToolTipIcon.Warning);
+                }
             }
 
             // البحث التلقائي الهادئ عن التحديثات عند كل دخول للأداة (يعرض نافذة التحديث فقط إذا توفر إصدار أحدث)
@@ -257,13 +309,14 @@ public sealed class MainForm : Form
             {
                 e.Cancel = true;
                 Hide();
-                _trayIcon.ShowBalloonTip(2500, "أداة صيانة النظام",
-                    "ما زالت الأداة تعمل في الخلفية بجوار الساعة لمتابعة المجدول والاختصار السريع Ctrl+Alt+M.",
-                    ToolTipIcon.Info);
+                var trayTip = _hotkeyStatus is { Enabled: true, Registered: true }
+                    ? $"ما زالت الأداة تعمل في الخلفية بجوار الساعة لمتابعة المجدول والاختصار العالمي {_hotkeyStatus.ConfiguredSpec.DisplayText}."
+                    : "ما زالت الأداة تعمل في الخلفية بجوار الساعة لمتابعة المجدول.";
+                _trayIcon.ShowBalloonTip(2500, "أداة صيانة النظام", trayTip, ToolTipIcon.Info);
             }
             else
             {
-                ConfigureGlobalRamHotkey(false);
+                UnregisterGlobalRamHotkey();
                 _silentRefreshTimer.Stop();
                 _autoRamMonitorTimer.Stop();
                 _trayIcon.Visible = false;
@@ -318,25 +371,74 @@ public sealed class MainForm : Form
         base.WndProc(ref m);
     }
 
-    private void ConfigureGlobalRamHotkey(bool enable)
+    private void UnregisterGlobalRamHotkey()
     {
-        if (!OperatingSystem.IsWindows() || !IsHandleCreated)
+        if (!OperatingSystem.IsWindows() || !IsHandleCreated || !_hotkeyRegistered)
             return;
 
-        if (_hotkeyRegistered)
+        WindowsNative.UnregisterHotKey(Handle, GlobalRamHotkeyId);
+        _hotkeyRegistered = false;
+    }
+
+    private GlobalHotkeyRegistrationResult ConfigureGlobalRamHotkey()
+    {
+        var desiredSpec = GlobalHotkeyHelper.FromSettings(_settings);
+
+        if (!OperatingSystem.IsWindows() || !IsHandleCreated)
         {
-            WindowsNative.UnregisterHotKey(Handle, GlobalRamHotkeyId);
-            _hotkeyRegistered = false;
+            _hotkeyStatus = new GlobalHotkeyRegistrationResult
+            {
+                Enabled = _settings.GlobalRamHotkeyEnabled,
+                Registered = false,
+                ConfiguredSpec = desiredSpec,
+                StatusSummaryAr = _settings.GlobalRamHotkeyEnabled
+                    ? $"الاختصار العالمي لتقليص الرام ({desiredSpec.DisplayText}): لم يُسجَّل بعد."
+                    : $"الاختصار العالمي لتقليص الرام ({desiredSpec.DisplayText}): متوقف."
+            };
+            UpdateHotkeyDependentUi();
+            return _hotkeyStatus;
         }
 
-        if (enable)
+        UnregisterGlobalRamHotkey();
+
+        _hotkeyStatus = GlobalHotkeyHelper.RegisterWithConflictDetection(
+            _settings.GlobalRamHotkeyEnabled,
+            desiredSpec,
+            (mods, vk) => WindowsNative.RegisterHotKey(Handle, GlobalRamHotkeyId, mods, vk),
+            () => WindowsNative.UnregisterHotKey(Handle, GlobalRamHotkeyId));
+
+        _hotkeyRegistered = _hotkeyStatus.Registered;
+        UpdateHotkeyDependentUi();
+        return _hotkeyStatus;
+    }
+
+    private void UpdateHotkeyDependentUi()
+    {
+        _shortcutsHint.Text = BuildShortcutsHintText(_hotkeyStatus);
+        _trayQuickRamMenuItem.Text = BuildTrayQuickRamMenuText(_hotkeyStatus);
+        if (_activeSectionIndex == 0 && IsHandleCreated)
         {
-            _hotkeyRegistered = WindowsNative.RegisterHotKey(
-                Handle,
-                GlobalRamHotkeyId,
-                WindowsNative.ModControl | WindowsNative.ModAlt | WindowsNative.ModNoRepeat,
-                (uint)Keys.M);
+            _ = _dashboardPanel.RefreshSummaryAsync(announce: false);
         }
+    }
+
+    private static string BuildShortcutsHintText(GlobalHotkeyRegistrationResult status)
+    {
+        var hotkeyLine = status switch
+        {
+            { Enabled: false } => "الاختصار العالمي: متوقف",
+            { Registered: true } => $"{status.ConfiguredSpec.DisplayText}: تقليص الرام العالمي",
+            _ => $"{status.ConfiguredSpec.DisplayText}: لم يُسجَّل (تعارض)"
+        };
+
+        return $"اختصارات سريعة:\nEnter / مسافة: فتح القسم\nF6: تبديل القائمة والمحتوى\nAlt+1..7: فتح قسم مباشر\nCtrl+Shift+R: حالة الرام\n{hotkeyLine}";
+    }
+
+    private static string BuildTrayQuickRamMenuText(GlobalHotkeyRegistrationResult status)
+    {
+        return status is { Enabled: true, Registered: true }
+            ? $"تقليص الرام السريع الآن ({status.ConfiguredSpec.DisplayText})"
+            : "تقليص الرام السريع الآن";
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -524,8 +626,13 @@ public sealed class MainForm : Form
             PurgeLowPriorityStandbyList = true
         }, _settings.ExcludedRamProcesses);
 
-        var msg = $"تنظيف الرام السريع: تم تحرير {ByteSizeFormatter.Format(res.FreedBytes)} من {res.TrimmedProcessCount} برنامج.";
-        _logger.Append("الاختصار السريع", "تحسين الرام السريع", true, msg);
+        var msg = $"تقليص الرام السريع لـ {res.TrimmedProcessCount} برنامج — الاستهلاك الفوري: من {ByteSizeFormatter.Format(res.BeforeUsedBytes)} إلى {ByteSizeFormatter.Format(res.AfterUsedBytes)} (أثر مؤقت).";
+        bool ok = res.WarningsAr.Count == 0;
+        if (!ok)
+        {
+            msg += $" | تنبيه: {string.Join("؛ ", res.WarningsAr)}";
+        }
+        _logger.Append("الاختصار العالمي", "تقليص الرام السريع", ok, msg);
 
         if (Visible)
         {
@@ -534,12 +641,12 @@ public sealed class MainForm : Form
         }
         else
         {
-            _trayIcon.ShowBalloonTip(2500, "أداة صيانة النظام", msg, ToolTipIcon.Info);
+            _trayIcon.ShowBalloonTip(2500, "أداة صيانة النظام", msg, ok ? ToolTipIcon.Info : ToolTipIcon.Warning);
         }
 
         if (announceViaNvda)
         {
-            SetStatusAndAnnounce(msg, urgent: false);
+            SetStatusAndAnnounce(msg, urgent: !ok);
         }
     }
 
@@ -562,12 +669,17 @@ public sealed class MainForm : Form
             PurgeLowPriorityStandbyList = true
         }, _settings.ExcludedRamProcesses);
 
-        var msg = $"تحسين تلقائي للرام بعد تجاوز {status.UsagePercent:0.0}%: تم تحرير {ByteSizeFormatter.Format(res.FreedBytes)}.";
-        _logger.Append("المراقب التلقائي للرام", "تحسين تلقائي للرام", true, msg);
+        var msg = $"تقليص تلقائي للرام بعد تجاوز {status.UsagePercent:0.0}% ({res.TrimmedProcessCount} برنامج): من {ByteSizeFormatter.Format(res.BeforeUsedBytes)} إلى {ByteSizeFormatter.Format(res.AfterUsedBytes)} (أثر مؤقت).";
+        bool ok = res.WarningsAr.Count == 0;
+        if (!ok)
+        {
+            msg += $" | تنبيه: {string.Join("؛ ", res.WarningsAr)}";
+        }
+        _logger.Append("المراقب التلقائي للرام", "تقليص تلقائي للرام", ok, msg);
 
         if (_settings.AutoRamNotifyViaScreenReader)
         {
-            SetStatusAndAnnounce(msg, urgent: false);
+            SetStatusAndAnnounce(msg, urgent: !ok);
         }
     }
 }

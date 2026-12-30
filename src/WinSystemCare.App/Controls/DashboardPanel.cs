@@ -12,7 +12,9 @@ public sealed class DashboardPanel : UserControl
     private readonly ExecutionLogger _logger;
     private readonly AppSettings _settings;
     private readonly Action<string, bool> _statusCallback;
+    private readonly Func<GlobalHotkeyRegistrationResult>? _getHotkeyStatus;
 
+    private readonly GroupBox _ramGroup;
     private readonly TextBox _ramSummaryBox;
     private readonly TextBox _storageSummaryBox;
     private readonly TextBox _schedulerSummaryBox;
@@ -23,7 +25,8 @@ public sealed class DashboardPanel : UserControl
         SystemMaintenanceService maintenanceService,
         ExecutionLogger logger,
         AppSettings settings,
-        Action<string, bool> statusCallback)
+        Action<string, bool> statusCallback,
+        Func<GlobalHotkeyRegistrationResult>? getHotkeyStatus = null)
     {
         _ramService = ramService;
         _storageService = storageService;
@@ -31,6 +34,7 @@ public sealed class DashboardPanel : UserControl
         _logger = logger;
         _settings = settings;
         _statusCallback = statusCallback;
+        _getHotkeyStatus = getHotkeyStatus;
 
         NvdaHelper.ApplyRtlDefaults(this);
         Dock = DockStyle.Fill;
@@ -55,7 +59,9 @@ public sealed class DashboardPanel : UserControl
         _storageSummaryBox = CreateReadOnlySummaryBox("ملخص حالة الأقراص والتخزين");
         _schedulerSummaryBox = CreateReadOnlySummaryBox("ملخص المجدول التلقائي والحماية");
 
-        layout.Controls.Add(WrapInGroup("حالة الرام (Ctrl+Shift+R للإعلان الصوتي | Ctrl+Alt+M للتنظيف العالمي)", _ramSummaryBox), 0, 1);
+        var initialHotkey = GlobalHotkeyHelper.FromSettings(_settings).DisplayText;
+        _ramGroup = WrapInGroup($"حالة الرام (Ctrl+Shift+R للإعلان الصوتي | {initialHotkey} للتقليص العالمي)", _ramSummaryBox);
+        layout.Controls.Add(_ramGroup, 0, 1);
         layout.Controls.Add(WrapInGroup("حالة الأقراص (Ctrl+Shift+S للإعلان الصوتي)", _storageSummaryBox), 0, 2);
         layout.Controls.Add(WrapInGroup("المجدول التلقائي والحماية", _schedulerSummaryBox), 0, 3);
 
@@ -69,13 +75,13 @@ public sealed class DashboardPanel : UserControl
 
         actionsBar.Controls.Add(NvdaHelper.CreateAccessibleButton(
             "صيانة سريعة شاملة",
-            "تنظيف الملفات المؤقتة وتحسين الرام وإنعاش اتصال الإنترنت في خطوة واحدة",
+            "تنظيف الملفات المؤقتة وتقليص الرام وإنعاش اتصال الإنترنت في خطوة واحدة",
             async (_, _) => await RunQuickComprehensiveAsync(),
             175));
 
         actionsBar.Controls.Add(NvdaHelper.CreateAccessibleButton(
-            "تحسين الرام السريع الآن",
-            "تنظيف الرام بأمان مع حماية NVDA وبرامج النظام",
+            "تقليص الرام السريع الآن",
+            "تقليص الذاكرة النشطة للبرامج مؤقتاً مع حماية NVDA وبرامج النظام",
             async (_, _) => await QuickOptimizeRamAsync(),
             185));
 
@@ -117,6 +123,12 @@ public sealed class DashboardPanel : UserControl
 
     public async Task RefreshSummaryAsync(bool announce = false)
     {
+        var hotkeyStatus = _getHotkeyStatus?.Invoke();
+        var hotkeySpec = hotkeyStatus?.ConfiguredSpec ?? GlobalHotkeyHelper.FromSettings(_settings);
+        _ramGroup.Text = hotkeyStatus is { Enabled: true, Registered: true }
+            ? $"حالة الرام (Ctrl+Shift+R للإعلان الصوتي | {hotkeySpec.DisplayText} للتقليص العالمي)"
+            : "حالة الرام (Ctrl+Shift+R للإعلان الصوتي)";
+
         var ram = _ramService.GetRamStatus();
         _ramSummaryBox.Text =
             $"الاستهلاك الحالي: {ram.UsagePercent:0.0}% ({ByteSizeFormatter.Format(ram.UsedPhysicalBytes)} من أصل {ByteSizeFormatter.Format(ram.TotalPhysicalBytes)}){Environment.NewLine}" +
@@ -136,11 +148,13 @@ public sealed class DashboardPanel : UserControl
 
         var enabledRules = _settings.ScheduledRules.Where(r => r.IsEnabled).ToList();
         var autoRamLine = _settings.AutoRamOptimizeEnabled
-            ? $"التحسين التلقائي للرام: مفعّل عند تجاوز {_settings.AutoRamThresholdPercent}%."
-            : "التحسين التلقائي للرام حسب الحد: متوقف حالياً.";
-        var hotkeyLine = _settings.GlobalRamHotkeyEnabled
-            ? "الاختصار العالمي لتنظيف الرام (Ctrl+Alt+M): مفعّل."
-            : "الاختصار العالمي لتنظيف الرام (Ctrl+Alt+M): متوقف.";
+            ? $"التقليص التلقائي للرام: مفعّل عند تجاوز {_settings.AutoRamThresholdPercent}%."
+            : "التقليص التلقائي للرام حسب الحد: متوقف حالياً.";
+        var hotkeyLine = hotkeyStatus != null
+            ? hotkeyStatus.StatusSummaryAr
+            : _settings.GlobalRamHotkeyEnabled
+                ? $"الاختصار العالمي لتقليص الرام ({hotkeySpec.DisplayText}): لم يُسجَّل بعد."
+                : $"الاختصار العالمي لتقليص الرام ({hotkeySpec.DisplayText}): متوقف.";
 
         if (enabledRules.Count == 0)
         {
@@ -176,7 +190,7 @@ public sealed class DashboardPanel : UserControl
 
     private async Task RunQuickComprehensiveAsync()
     {
-        _statusCallback("جارٍ تنفيذ الصيانة السريعة الشاملة (الملفات المؤقتة + الرام + إنعاش اتصال الإنترنت)...", false);
+        _statusCallback("جارٍ تنفيذ الصيانة السريعة الشاملة (الملفات المؤقتة + تقليص الرام + إنعاش اتصال الإنترنت)...", false);
         var res = await _maintenanceService.RunQuickComprehensiveMaintenanceAsync(
             _storageService, _ramService, _settings, _logger);
         await RefreshSummaryAsync(announce: false);
@@ -185,7 +199,7 @@ public sealed class DashboardPanel : UserControl
 
     private async Task QuickOptimizeRamAsync()
     {
-        _statusCallback("جارٍ تنفيذ التحسين السريع للرام مع حماية النظام وNVDA...", false);
+        _statusCallback("جارٍ تقليص الذاكرة النشطة للبرامج مع حماية النظام وNVDA...", false);
         var res = await _ramService.OptimizeRamAsync(new RamCleanOptions
         {
             TrimWorkingSets = true,
@@ -193,8 +207,13 @@ public sealed class DashboardPanel : UserControl
         }, _settings.ExcludedRamProcesses);
 
         await RefreshSummaryAsync(announce: false);
-        var summary = $"اكتمل تحسين الرام السريع: تم تحرير {ByteSizeFormatter.Format(res.FreedBytes)} من {res.TrimmedProcessCount} برنامج (مع حماية {res.SkippedProtectedCount} عملية أساسية).";
-        _logger.Append("لوحة المعلومات", "تحسين الرام السريع", true, summary);
-        _statusCallback(summary, false);
+        var summary = $"اكتمل تقليص الرام السريع لـ {res.TrimmedProcessCount} برنامج (مع حماية {res.SkippedProtectedCount} عملية) — الاستهلاك الفوري: من {ByteSizeFormatter.Format(res.BeforeUsedBytes)} إلى {ByteSizeFormatter.Format(res.AfterUsedBytes)} (أثر مؤقت).";
+        bool ok = res.WarningsAr.Count == 0;
+        if (!ok)
+        {
+            summary += $" | تنبيه: {string.Join("؛ ", res.WarningsAr)}";
+        }
+        _logger.Append("لوحة المعلومات", "تقليص الرام السريع", ok, summary);
+        _statusCallback(summary, !ok);
     }
 }

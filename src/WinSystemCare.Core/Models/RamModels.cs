@@ -45,7 +45,15 @@ public sealed class RamCleanResult
 {
     public long BeforeUsedBytes { get; init; }
     public long AfterUsedBytes { get; init; }
-    public long FreedBytes => Math.Max(0, BeforeUsedBytes - AfterUsedBytes);
+    /// <summary>
+    /// مقدار الانخفاض الفوري المؤقت في الاستخدام الظاهر للذاكرة الفعلية بعد تقليص مجموعات العمل (Working Sets).
+    /// لا يُعد مكسباً دائماً لأن ويندوز يعيد تحميل الصفحات عند عودة البرامج لاستخدامها.
+    /// </summary>
+    public long ImmediateUsedDropBytes => Math.Max(0, BeforeUsedBytes - AfterUsedBytes);
+    /// <summary>
+    /// للتوافق مع الاستدعاءات السابقة؛ يساوي <see cref="ImmediateUsedDropBytes"/>.
+    /// </summary>
+    public long FreedBytes => ImmediateUsedDropBytes;
     public int TrimmedProcessCount { get; set; }
     public int SkippedProtectedCount { get; set; }
     public List<string> ActionsSummaryAr { get; init; } = [];

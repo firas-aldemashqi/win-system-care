@@ -70,8 +70,8 @@ public sealed class RamPanel : UserControl
         detailsGroup.Controls.Add(_ramDetailsBox);
         layout.Controls.Add(detailsGroup, 0, 1);
 
-        // 2. خيارات تنظيف الرام مجمّعة في قائمة واحدة (Tab واحد + الأسهم + المسافة)
-        var cleanGroup = new GroupBox { Text = "خيارات تنظيف الرام (تصفح بالأسهم وحدد بالمسافة)", Dock = DockStyle.Fill, Padding = new Padding(8) };
+        // 2. خيارات تقليص الرام مجمّعة في قائمة واحدة (Tab واحد + الأسهم + المسافة)
+        var cleanGroup = new GroupBox { Text = "خيارات تقليص الرام وإدارة الكاش (تصفح بالأسهم وحدد بالمسافة — الأثر مؤقت)", Dock = DockStyle.Fill, Padding = new Padding(8) };
         var cleanGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
         cleanGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         cleanGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 195));
@@ -81,14 +81,14 @@ public sealed class RamPanel : UserControl
             Dock = DockStyle.Fill,
             CheckOnClick = true,
             IntegralHeight = false,
-            AccessibleName = "قائمة خيارات تنظيف الرام",
-            AccessibleDescription = "استخدم الأسهم ومفتاح المسافة لتحديد خيارات تنظيف الرام"
+            AccessibleName = "قائمة خيارات تقليص الرام وإدارة الكاش",
+            AccessibleDescription = "استخدم الأسهم ومفتاح المسافة لتحديد الخيارات. تقليص Working Set ينقل الصفحات مؤقتاً، وتفريغ الكاش قد يبطئ فتح الملفات مؤقتاً."
         };
-        _cleanOptionsList.Items.Add("تنظيف الذاكرة السريع للبرامج المفتوحة (آمن)", true);
-        _cleanOptionsList.Items.Add("تحرير الذاكرة الاحتياطية غير المستخدمة (آمن)", true);
-        _cleanOptionsList.Items.Add("تنظيف الذاكرة الاحتياطية بالكامل (متقدم)", false);
-        _cleanOptionsList.Items.Add("تنظيف الذاكرة المؤقتة لملفات النظام (متقدم)", false);
-        _cleanOptionsList.Items.Add("تنظيف الذاكرة العميق للنظام (متقدم)", false);
+        _cleanOptionsList.Items.Add("تقليص الذاكرة النشطة للبرامج (Working Set — ينقل الصفحات غير النشطة للانتظار/الترحيل مؤقتاً)", true);
+        _cleanOptionsList.Items.Add("تفريغ قائمة الانتظار منخفضة الأولوية (يمسح صفحات التحميل المسبق فقط)", true);
+        _cleanOptionsList.Items.Add("تفريغ كامل Standby List (يمسح كاش الملفات — قد يبطئ البرامج مؤقتاً حتى يُعاد التحميل)", false);
+        _cleanOptionsList.Items.Add("تفريغ كاش ملفات النظام System File Cache (يضطر النظام لإعادة القراءة من القرص مؤقتاً)", false);
+        _cleanOptionsList.Items.Add("كتابة وتفريغ الصفحات المعدّلة Modified List (ينقل التغييرات إلى القرص مؤقتاً)", false);
 
         var cleanBtnPanel = new FlowLayoutPanel
         {
@@ -98,8 +98,8 @@ public sealed class RamPanel : UserControl
             Padding = new Padding(6, 4, 6, 4)
         };
         cleanBtnPanel.Controls.Add(NvdaHelper.CreateAccessibleButton(
-            "تنظيف الرام الآن",
-            "تنفيذ خيارات تنظيف الرام المحددة مع حماية NVDA ونظام ويندوز",
+            "تقليص الرام الآن",
+            "تنفيذ خيارات تقليص الرام والكاش المحددة مع حماية NVDA ونظام ويندوز",
             async (_, _) => await RunRamOptimizationAsync(),
             175));
         cleanBtnPanel.Controls.Add(NvdaHelper.CreateAccessibleButton(
@@ -264,29 +264,29 @@ public sealed class RamPanel : UserControl
         if (!options.TrimWorkingSets && !options.PurgeLowPriorityStandbyList && !options.PurgeFullStandbyList &&
             !options.FlushSystemFileCache && !options.FlushModifiedPageList)
         {
-            _statusCallback("يرجى تحديد خيار واحد على الأقل من قائمة خيارات تنظيف الرام.", true);
+            _statusCallback("يرجى تحديد خيار واحد على الأقل من قائمة خيارات تقليص الرام.", true);
             return;
         }
 
         if (options.PurgeFullStandbyList || options.FlushSystemFileCache || options.FlushModifiedPageList)
         {
-            if (!SafetyConfirmDialog.Confirm(this, "تأكيد التنظيف العميق للرام",
-                "اخترت خيارات تنظيف عميق للذاكرة المؤقتة في النظام. هذا الإجراء آمن للنظام لكنه قد يسبب بطئاً لحظياً بسيطاً لثوانٍ أثناء إعادة تحميل بعض الملفات.\n\nهل تريد المتابعة؟",
-                "نعم، تنفيذ التنظيف العميق"))
+            if (!SafetyConfirmDialog.Confirm(this, "تأكيد تفريغ الكاش وقوائم الذاكرة",
+                "اخترت خيارات تمسح كاش الملفات وقوائم الانتظار في ويندوز (Standby / File Cache / Modified List). سيضطر النظام لإعادة قراءة الملفات والصفحات من القرص، مما قد يجعل فتح البرامج والملفات أبطأ مؤقتاً حتى يُعاد بناء الكاش.\n\nهل تريد المتابعة؟",
+                "نعم، المتابعة"))
                 return;
         }
 
-        _statusCallback("جارٍ تنظيف الرام مع حماية عمليات النظام وNVDA...", false);
+        _statusCallback("جارٍ تقليص الذاكرة النشطة مع حماية عمليات النظام وNVDA...", false);
         var result = await _ramService.OptimizeRamAsync(options, _settings.ExcludedRamProcesses);
         RefreshRamAndProcesses(announce: false);
 
-        var summary = $"اكتمل تنظيف الرام: تم تحرير {ByteSizeFormatter.Format(result.FreedBytes)} من {result.TrimmedProcessCount} برنامج، مع حماية {result.SkippedProtectedCount} عملية أساسية.";
+        var summary = $"اكتمل تقليص الرام لـ {result.TrimmedProcessCount} برنامج (مع حماية {result.SkippedProtectedCount} عملية) — الاستهلاك الفوري: من {ByteSizeFormatter.Format(result.BeforeUsedBytes)} إلى {ByteSizeFormatter.Format(result.AfterUsedBytes)} (تأثير مؤقت؛ سيعيد ويندوز تحميل الصفحات عند الحاجة).";
         bool cleanOk = result.WarningsAr.Count == 0;
         if (!cleanOk)
         {
             summary += $" | تنبيه: {string.Join("؛ ", result.WarningsAr)}";
         }
-        _logger.Append("يدوي", "تحسين الرام", cleanOk, summary);
+        _logger.Append("يدوي", "تقليص الرام", cleanOk, summary);
         _statusCallback(summary, !cleanOk);
     }
 

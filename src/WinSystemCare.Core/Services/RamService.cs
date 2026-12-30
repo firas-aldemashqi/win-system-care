@@ -183,16 +183,16 @@ public sealed class RamService
                 if (OperatingSystem.IsWindows() && trimmedCount == 0)
                 {
                     if (!debugPrivOk)
-                        warnings.Add("تعذر تفعيل صلاحية الوصول للعمليات ولم يتم تحرير ذاكرة أي برنامج (تأكد من تشغيل الأداة بصلاحيات المسؤول).");
+                        warnings.Add("تعذر تفعيل صلاحية الوصول للعمليات ولم يتم تقليص الذاكرة النشطة لأي برنامج (تأكد من تشغيل الأداة بصلاحيات المسؤول).");
                     else if (openFailedCount > 0)
-                        warnings.Add("تعذر الوصول إلى البرامج الجارية لتحرير ذاكرتها (تأكد من تشغيل الأداة بصلاحيات المسؤول).");
+                        warnings.Add("تعذر الوصول إلى البرامج الجارية لتقليص ذاكرتها النشطة (تأكد من تشغيل الأداة بصلاحيات المسؤول).");
                 }
                 else if (OperatingSystem.IsWindows() && !debugPrivOk && openFailedCount > 0)
                 {
                     warnings.Add($"لم تتوفر صلاحية الوصول الكامل لبعض عمليات النظام (تم تخطي {openFailedCount} عملية).");
                 }
 
-                actions.Add($"تحرير الذاكرة الزائدة لـ {trimmedCount} برنامج (مع حماية {skippedProtected} عملية أساسية ومستثناة).");
+                actions.Add($"تقليص الذاكرة النشطة (Working Set) لـ {trimmedCount} برنامج (مع حماية {skippedProtected} عملية أساسية ومستثناة؛ تعود الصفحات تلقائياً عند استخدام البرامج).");
             }
 
             if (OperatingSystem.IsWindows())
@@ -200,32 +200,32 @@ public sealed class RamService
                 if (options.PurgeFullStandbyList)
                 {
                     if (WindowsNative.ExecuteMemoryListCommand(WindowsNative.MemoryPurgeStandbyList))
-                        actions.Add("تم تفريغ الذاكرة الاحتياطية بالكامل.");
+                        actions.Add("تم تفريغ كامل قائمة الانتظار (Standby List) ومسح كاش الملفات المخزّنة مؤقتاً.");
                     else
-                        warnings.Add("تعذر تفريغ الذاكرة الاحتياطية بالكامل (تأكد من التشغيل بصلاحيات المسؤول).");
+                        warnings.Add("تعذر تفريغ قائمة الانتظار (Standby List) بالكامل (تأكد من التشغيل بصلاحيات المسؤول).");
                 }
                 else if (options.PurgeLowPriorityStandbyList)
                 {
                     if (WindowsNative.ExecuteMemoryListCommand(WindowsNative.MemoryPurgeLowPriorityStandbyList))
-                        actions.Add("تم تفريغ الذاكرة الاحتياطية غير المهمة بأمان.");
+                        actions.Add("تم تفريغ قائمة الانتظار منخفضة الأولوية (صفحات التحميل المسبق).");
                     else
-                        warnings.Add("تعذر تفريغ الذاكرة الاحتياطية غير المهمة.");
+                        warnings.Add("تعذر تفريغ قائمة الانتظار منخفضة الأولوية.");
                 }
 
                 if (options.FlushModifiedPageList)
                 {
                     if (WindowsNative.ExecuteMemoryListCommand(WindowsNative.MemoryFlushModifiedList))
-                        actions.Add("تم تفريغ بيانات الذاكرة المعلّقة.");
+                        actions.Add("تمت كتابة الصفحات المعدّلة للقرص وتفريغ قائمة Modified List.");
                     else
-                        warnings.Add("تعذر تفريغ بيانات الذاكرة المعلّقة.");
+                        warnings.Add("تعذر تفريغ قائمة الصفحات المعدّلة (Modified List).");
                 }
 
                 if (options.FlushSystemFileCache)
                 {
                     if (WindowsNative.FlushSystemFileCache())
-                        actions.Add("تم تفريغ الذاكرة المؤقتة لملفات النظام.");
+                        actions.Add("تم تفريغ كاش ملفات النظام (سيُعاد بناؤه من القرص عند فتح الملفات).");
                     else
-                        warnings.Add("تعذر تفريغ الذاكرة المؤقتة لملفات النظام.");
+                        warnings.Add("تعذر تفريغ كاش ملفات النظام.");
                 }
             }
 

@@ -13,7 +13,8 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
     private readonly ExecutionLogger _logger;
     private readonly Action<string, bool> _statusCallback;
     private readonly Action<AppSettings>? _onSettingsReplaced;
-    private readonly Action<bool>? _onGlobalHotkeyChanged;
+    private readonly Func<GlobalHotkeyRegistrationResult>? _onGlobalHotkeyChanged;
+    private readonly Func<GlobalHotkeyRegistrationResult>? _getGlobalHotkeyStatus;
     private readonly SettingsHubPanel _hub;
 
     // المجدول التلقائي
@@ -24,10 +25,17 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
     private readonly Button _btnRunRule;
     private readonly Button _btnDeleteRule;
 
-    // الإعدادات العامة والرام التلقائي
+    // الإعدادات العامة والاختصار العالمي والرام التلقائي
     private readonly CheckedListBox _generalOptionsList;
+    private readonly CheckBox _chkHotkeyCtrl;
+    private readonly CheckBox _chkHotkeyAlt;
+    private readonly CheckBox _chkHotkeyShift;
+    private readonly ComboBox _cmbHotkeyKey;
+    private readonly Button _btnApplySuggestedHotkey;
+    private readonly Label _lblHotkeyStatus;
     private readonly NumericUpDown _numAutoRamThreshold;
     private readonly NumericUpDown _numAutoRamCooldown;
+    private GlobalHotkeySpec? _lastSuggestedHotkey;
 
     // سجل التنفيذ
     private readonly Label _logSummaryLabel;
@@ -44,7 +52,8 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
         SchedulerService schedulerService,
         ExecutionLogger logger,
         Action<string, bool> statusCallback,
-        Action<bool>? onGlobalHotkeyChanged = null,
+        Func<GlobalHotkeyRegistrationResult>? onGlobalHotkeyChanged = null,
+        Func<GlobalHotkeyRegistrationResult>? getGlobalHotkeyStatus = null,
         Action<AppSettings>? onSettingsReplaced = null)
     {
         _settings = settings;
@@ -53,6 +62,7 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
         _logger = logger;
         _statusCallback = statusCallback;
         _onGlobalHotkeyChanged = onGlobalHotkeyChanged;
+        _getGlobalHotkeyStatus = getGlobalHotkeyStatus;
         _onSettingsReplaced = onSettingsReplaced;
 
         NvdaHelper.ApplyRtlDefaults(this);
@@ -67,7 +77,17 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
         (_rulesSummaryLabel, _rulesList, _btnEditRule, _btnToggleRule, _btnRunRule, _btnDeleteRule) = BuildSchedulerTab(schedPanel);
 
         var generalPanel = new Panel { Dock = DockStyle.Fill };
-        (_generalOptionsList, _numAutoRamThreshold, _numAutoRamCooldown) = BuildGeneralTab(generalPanel);
+        (
+            _generalOptionsList,
+            _chkHotkeyCtrl,
+            _chkHotkeyAlt,
+            _chkHotkeyShift,
+            _cmbHotkeyKey,
+            _btnApplySuggestedHotkey,
+            _lblHotkeyStatus,
+            _numAutoRamThreshold,
+            _numAutoRamCooldown
+        ) = BuildGeneralTab(generalPanel);
 
         var logPanel = new Panel { Dock = DockStyle.Fill };
         (_logSummaryLabel, _logList) = BuildLogTab(logPanel);
@@ -80,7 +100,7 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
 
         _hub.AddSubPage(
             "الإعدادات العامة والرام التلقائي",
-            "خيارات التشغيل في الخلفية، بدء التشغيل مع ويندوز، الاختصار السريع Ctrl+Alt+M، التنظيف التلقائي للرام، والنسخ الاحتياطي للإعدادات.",
+            "خيارات التشغيل في الخلفية، بدء التشغيل مع ويندوز، تخصيص الاختصار العالمي للرام، التقليص التلقائي للرام، والنسخ الاحتياطي للإعدادات.",
             generalPanel,
             () => { LoadGeneralSettingsIntoControls(); return Task.CompletedTask; });
 
@@ -156,12 +176,13 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
         return (summaryLabel, list, btnEdit, btnToggle, btnRun, btnDelete);
     }
 
-    private (CheckedListBox, NumericUpDown, NumericUpDown) BuildGeneralTab(Panel tab)
+    private (CheckedListBox, CheckBox, CheckBox, CheckBox, ComboBox, Button, Label, NumericUpDown, NumericUpDown) BuildGeneralTab(Panel tab)
     {
         // تخطيط جدولي صريح وثابت (بدون AutoSize مع Dock.Fill) لضمان وضوح جميع الخيارات وعدم قصّها
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 4, ColumnCount = 1 };
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 118));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 108));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 114));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
 
         var optionsGroup = new GroupBox
@@ -183,23 +204,105 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
         optionsList.Items.Add("تشغيل الأداة تلقائياً في الخلفية عند بدء تشغيل ويندوز", false);
         optionsList.Items.Add("إنشاء نقطة استعادة للنظام تلقائياً قبل حذف التطبيقات أو تعديل الخدمات (موصى به)", false);
         optionsList.Items.Add("نقل الملفات الكبيرة والمكررة المحذوفة إلى سلة المحذوفات بدلاً من الحذف النهائي", false);
-        optionsList.Items.Add("تفعيل التحسين التلقائي للرام عند تجاوز النسبة المحددة أدناه", false);
-        optionsList.Items.Add("إعلان نتيجة التنظيف التلقائي للرام صوتياً عبر NVDA (معطّل افتراضياً منعاً للمقاطعة)", false);
-        optionsList.Items.Add("تفعيل الاختصار السريع (Ctrl+Alt+M) لتنظيف الرام من أي مكان حتى أثناء التصغير", false);
+        optionsList.Items.Add("تفعيل التقليص التلقائي للرام عند تجاوز النسبة المحددة أدناه", false);
+        optionsList.Items.Add("إعلان نتيجة التقليص التلقائي للرام صوتياً عبر NVDA (معطّل افتراضياً منعاً للمقاطعة)", false);
+        optionsList.Items.Add("تفعيل الاختصار العالمي لتقليص الرام من أي مكان حتى أثناء التصغير", false);
         optionsList.Items.Add("البحث التلقائي عن التحديثات عند كل تشغيل للأداة", false);
         optionsList.ItemCheck += (_, e) =>
         {
+            bool willEnable = e.NewValue == CheckState.Checked;
             if (e.Index == 4)
             {
-                bool willEnable = e.NewValue == CheckState.Checked;
                 BeginInvoke(() => UpdateAutoRamInputsEnabled(willEnable));
+            }
+            else if (e.Index == 6)
+            {
+                BeginInvoke(() => UpdateHotkeyInputsEnabled(willEnable));
             }
         };
         optionsGroup.Controls.Add(optionsList);
 
+        var hotkeyGroup = new GroupBox
+        {
+            Text = "تخصيص الاختصار العالمي لتقليص الرام",
+            Dock = DockStyle.Fill,
+            Padding = new Padding(8)
+        };
+        var hotkeyTable = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
+        hotkeyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+        hotkeyTable.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        var hotkeyRow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.RightToLeft,
+            WrapContents = false,
+            Padding = new Padding(0, 2, 0, 0)
+        };
+        var chkCtrl = new CheckBox
+        {
+            Text = "Ctrl",
+            AutoSize = true,
+            Margin = new Padding(6, 7, 6, 4),
+            AccessibleName = "تضمين مفتاح Ctrl في الاختصار العالمي"
+        };
+        var chkAlt = new CheckBox
+        {
+            Text = "Alt",
+            AutoSize = true,
+            Margin = new Padding(6, 7, 6, 4),
+            AccessibleName = "تضمين مفتاح Alt في الاختصار العالمي"
+        };
+        var chkShift = new CheckBox
+        {
+            Text = "Shift",
+            AutoSize = true,
+            Margin = new Padding(6, 7, 6, 4),
+            AccessibleName = "تضمين مفتاح Shift في الاختصار العالمي"
+        };
+        var lblKey = new Label
+        {
+            Text = "المفتاح:",
+            AutoSize = true,
+            Margin = new Padding(10, 8, 4, 4)
+        };
+        var cmbKey = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Width = 90,
+            Margin = new Padding(4, 4, 8, 4),
+            AccessibleName = "المفتاح الأساسي للاختصار العالمي",
+            AccessibleDescription = "اختر الحرف أو الرقم أو مفتاح الوظيفة المستخدم في الاختصار العالمي"
+        };
+        foreach (var k in GlobalHotkeyHelper.AllowedKeys)
+        {
+            cmbKey.Items.Add(k);
+        }
+        cmbKey.SelectedItem = "M";
+
+        var btnApplySuggested = NvdaHelper.CreateAccessibleButton(
+            "تطبيق البديل المقترح",
+            "اعتماد الاختصار البديل المتاح تلقائياً عند تعارض الاختصار الحالي مع برنامج آخر",
+            (_, _) => ApplySuggestedHotkey(),
+            175);
+        btnApplySuggested.Enabled = false;
+
+        hotkeyRow.Controls.AddRange([chkCtrl, chkAlt, chkShift, lblKey, cmbKey, btnApplySuggested]);
+
+        var lblHotkeyStatus = new Label
+        {
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleRight,
+            AccessibleName = "حالة تسجيل الاختصار العالمي"
+        };
+
+        hotkeyTable.Controls.Add(hotkeyRow, 0, 0);
+        hotkeyTable.Controls.Add(lblHotkeyStatus, 0, 1);
+        hotkeyGroup.Controls.Add(hotkeyTable);
+
         var ramValuesGroup = new GroupBox
         {
-            Text = "حدود التحسين التلقائي للرام",
+            Text = "حدود التقليص التلقائي للرام",
             Dock = DockStyle.Fill,
             Padding = new Padding(10)
         };
@@ -212,7 +315,7 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
 
         var lblThreshold = new Label
         {
-            Text = "نسبة استهلاك الرام لبدء التحسين التلقائي (%):",
+            Text = "نسبة استهلاك الرام لبدء التقليص التلقائي (%):",
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleRight
         };
@@ -222,12 +325,12 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
             Maximum = 95,
             Value = 82,
             Width = 90,
-            AccessibleName = "نسبة استهلاك الرام لبدء التحسين التلقائي بالمئة"
+            AccessibleName = "نسبة استهلاك الرام لبدء التقليص التلقائي بالمئة"
         };
 
         var lblCooldown = new Label
         {
-            Text = "أقل فاصل زمني بين عمليات التحسين التلقائي (دقائق):",
+            Text = "أقل فاصل زمني بين عمليات التقليص التلقائي (دقائق):",
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleRight
         };
@@ -237,7 +340,7 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
             Maximum = 240,
             Value = 15,
             Width = 90,
-            AccessibleName = "أقل فاصل زمني بين عمليات التحسين التلقائي للرام بالدقائق"
+            AccessibleName = "أقل فاصل زمني بين عمليات التقليص التلقائي للرام بالدقائق"
         };
 
         ramTable.Controls.Add(lblThreshold, 0, 0);
@@ -264,11 +367,12 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
             185));
 
         layout.Controls.Add(optionsGroup, 0, 0);
-        layout.Controls.Add(ramValuesGroup, 0, 1);
-        layout.Controls.Add(footer, 0, 2);
+        layout.Controls.Add(hotkeyGroup, 0, 1);
+        layout.Controls.Add(ramValuesGroup, 0, 2);
+        layout.Controls.Add(footer, 0, 3);
         tab.Controls.Add(layout);
 
-        return (optionsList, numThreshold, numCooldown);
+        return (optionsList, chkCtrl, chkAlt, chkShift, cmbKey, btnApplySuggested, lblHotkeyStatus, numThreshold, numCooldown);
     }
 
     private (Label, ListView) BuildLogTab(Panel tab)
@@ -331,9 +435,91 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
         _generalOptionsList.SetItemChecked(6, _settings.GlobalRamHotkeyEnabled);
         _generalOptionsList.SetItemChecked(7, _settings.CheckForUpdatesOnStartup);
 
+        var spec = GlobalHotkeyHelper.FromSettings(_settings);
+        _chkHotkeyCtrl.Checked = spec.Ctrl;
+        _chkHotkeyAlt.Checked = spec.Alt;
+        _chkHotkeyShift.Checked = spec.Shift;
+        _cmbHotkeyKey.SelectedItem = spec.Key;
+        if (_cmbHotkeyKey.SelectedIndex < 0 && _cmbHotkeyKey.Items.Count > 0)
+        {
+            _cmbHotkeyKey.SelectedIndex = 0;
+        }
+        UpdateHotkeyInputsEnabled(_settings.GlobalRamHotkeyEnabled);
+        RefreshHotkeyStatus();
+
         _numAutoRamThreshold.Value = Math.Clamp(_settings.AutoRamThresholdPercent, 50, 95);
         _numAutoRamCooldown.Value = Math.Clamp(_settings.AutoRamCooldownMinutes, 5, 240);
         UpdateAutoRamInputsEnabled(_settings.AutoRamOptimizeEnabled);
+    }
+
+    public void RefreshHotkeyStatus()
+    {
+        UpdateHotkeyStatusDisplay(_getGlobalHotkeyStatus?.Invoke());
+    }
+
+    private void UpdateHotkeyInputsEnabled(bool enabled)
+    {
+        _chkHotkeyCtrl.Enabled = enabled;
+        _chkHotkeyAlt.Enabled = enabled;
+        _chkHotkeyShift.Enabled = enabled;
+        _cmbHotkeyKey.Enabled = enabled;
+        _btnApplySuggestedHotkey.Enabled = enabled && _lastSuggestedHotkey != null;
+    }
+
+    private void UpdateHotkeyStatusDisplay(GlobalHotkeyRegistrationResult? status)
+    {
+        if (status == null)
+        {
+            var spec = GlobalHotkeyHelper.FromSettings(_settings);
+            _lastSuggestedHotkey = null;
+            _lblHotkeyStatus.Text = _settings.GlobalRamHotkeyEnabled
+                ? $"حالة الاختصار ({spec.DisplayText}): لم يُسجَّل بعد."
+                : $"حالة الاختصار ({spec.DisplayText}): متوقف.";
+            _btnApplySuggestedHotkey.Enabled = false;
+            return;
+        }
+
+        _lblHotkeyStatus.Text = status.StatusSummaryAr;
+        _lastSuggestedHotkey = status is { Enabled: true, Registered: false } ? status.SuggestedAlternative : null;
+        _btnApplySuggestedHotkey.Enabled = _lastSuggestedHotkey != null;
+        _btnApplySuggestedHotkey.Text = _lastSuggestedHotkey != null
+            ? $"تطبيق البديل ({_lastSuggestedHotkey.DisplayText})"
+            : "تطبيق البديل المقترح";
+    }
+
+    private void ApplySuggestedHotkey()
+    {
+        if (_lastSuggestedHotkey == null)
+            return;
+
+        var suggested = _lastSuggestedHotkey;
+        _settings.GlobalRamHotkeyEnabled = true;
+        GlobalHotkeyHelper.ApplyToSettings(_settings, suggested);
+        _settingsStore.Save(_settings);
+
+        _generalOptionsList.SetItemChecked(6, true);
+        _chkHotkeyCtrl.Checked = suggested.Ctrl;
+        _chkHotkeyAlt.Checked = suggested.Alt;
+        _chkHotkeyShift.Checked = suggested.Shift;
+        _cmbHotkeyKey.SelectedItem = suggested.Key;
+        UpdateHotkeyInputsEnabled(true);
+
+        var regResult = _onGlobalHotkeyChanged?.Invoke();
+        UpdateHotkeyStatusDisplay(regResult);
+        _onSettingsReplaced?.Invoke(_settings);
+
+        if (regResult is { Enabled: true, Registered: false } && !string.IsNullOrWhiteSpace(regResult.ErrorMessageAr))
+        {
+            _logger.Append("الإعدادات", "تطبيق اختصار بديل", false, regResult.ErrorMessageAr);
+            RefreshLogList();
+            _statusCallback(regResult.ErrorMessageAr, true);
+            return;
+        }
+
+        var okMsg = $"تم اعتماد وتسجيل الاختصار العالمي البديل ({suggested.DisplayText}) بنجاح.";
+        _logger.Append("الإعدادات", "تطبيق اختصار بديل", true, okMsg);
+        RefreshLogList();
+        _statusCallback(okMsg, false);
     }
 
     private void UpdateAutoRamInputsEnabled(bool enabled)
@@ -497,6 +683,22 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
 
     private async Task SaveGeneralSettingsAsync()
     {
+        bool hotkeyEnabled = _generalOptionsList.GetItemChecked(6);
+        var selectedKey = _cmbHotkeyKey.SelectedItem?.ToString();
+        bool hotkeyValid = GlobalHotkeyHelper.TryCreateSpec(
+            _chkHotkeyCtrl.Checked,
+            _chkHotkeyAlt.Checked,
+            _chkHotkeyShift.Checked,
+            selectedKey,
+            out var hotkeySpec,
+            out var hotkeyValidationError);
+
+        if (hotkeyEnabled && !hotkeyValid)
+        {
+            _statusCallback(hotkeyValidationError ?? "تركيبة الاختصار العالمي غير صالحة.", true);
+            return;
+        }
+
         bool newStartWithWindows = _generalOptionsList.GetItemChecked(1);
         bool startupChanged = _settings.StartWithWindows != newStartWithWindows;
 
@@ -506,21 +708,43 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
         _settings.DeletePersonalFilesToRecycleBin = _generalOptionsList.GetItemChecked(3);
         _settings.AutoRamOptimizeEnabled = _generalOptionsList.GetItemChecked(4);
         _settings.AutoRamNotifyViaScreenReader = _generalOptionsList.GetItemChecked(5);
-        _settings.GlobalRamHotkeyEnabled = _generalOptionsList.GetItemChecked(6);
+        _settings.GlobalRamHotkeyEnabled = hotkeyEnabled;
+        if (hotkeyValid && hotkeySpec != null)
+        {
+            GlobalHotkeyHelper.ApplyToSettings(_settings, hotkeySpec);
+        }
         _settings.CheckForUpdatesOnStartup = _generalOptionsList.GetItemChecked(7);
         _settings.AutoRamThresholdPercent = (int)_numAutoRamThreshold.Value;
         _settings.AutoRamCooldownMinutes = (int)_numAutoRamCooldown.Value;
 
         _settingsStore.Save(_settings);
-        _onGlobalHotkeyChanged?.Invoke(_settings.GlobalRamHotkeyEnabled);
-        _logger.Append("الإعدادات", "حفظ الإعدادات العامة", true, "تم حفظ تفضيلات الأداة وإعدادات الرام التلقائي والاختصار السريع.");
+        var hotkeyRes = _onGlobalHotkeyChanged?.Invoke();
+        UpdateHotkeyStatusDisplay(hotkeyRes);
+        _onSettingsReplaced?.Invoke(_settings);
+
+        bool hotkeyFailed = hotkeyRes is { Enabled: true, Registered: false };
+        var logDetails = hotkeyFailed && !string.IsNullOrWhiteSpace(hotkeyRes?.ErrorMessageAr)
+            ? $"تم حفظ الإعدادات لكن تعذر تسجيل الاختصار العالمي: {hotkeyRes.ErrorMessageAr}"
+            : "تم حفظ تفضيلات الأداة وإعدادات الرام التلقائي والاختصار العالمي.";
+        _logger.Append("الإعدادات", "حفظ الإعدادات العامة", !hotkeyFailed, logDetails);
         RefreshLogList();
 
         if (startupChanged)
         {
             var exePath = Environment.ProcessPath ?? Application.ExecutablePath;
             var res = await _schedulerService.ConfigureStartWithWindowsAsync(_settings.StartWithWindows, exePath);
+            if (hotkeyFailed && !string.IsNullOrWhiteSpace(hotkeyRes?.ErrorMessageAr))
+            {
+                _statusCallback($"{res.MessageAr} | {hotkeyRes.ErrorMessageAr}", true);
+                return;
+            }
             _statusCallback(res.MessageAr, !res.Success);
+            return;
+        }
+
+        if (hotkeyFailed && !string.IsNullOrWhiteSpace(hotkeyRes?.ErrorMessageAr))
+        {
+            _statusCallback($"تم حفظ الإعدادات، لكن: {hotkeyRes.ErrorMessageAr}", true);
             return;
         }
 
@@ -581,6 +805,11 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
             _settings.AutoRamCooldownMinutes = imported.AutoRamCooldownMinutes;
             _settings.AutoRamNotifyViaScreenReader = imported.AutoRamNotifyViaScreenReader;
             _settings.GlobalRamHotkeyEnabled = imported.GlobalRamHotkeyEnabled;
+            _settings.GlobalRamHotkeyCtrl = imported.GlobalRamHotkeyCtrl;
+            _settings.GlobalRamHotkeyAlt = imported.GlobalRamHotkeyAlt;
+            _settings.GlobalRamHotkeyShift = imported.GlobalRamHotkeyShift;
+            _settings.GlobalRamHotkeyKey = imported.GlobalRamHotkeyKey;
+            _settings.CheckForUpdatesOnStartup = imported.CheckForUpdatesOnStartup;
 
             _settings.ExcludedStorageFolders.Clear();
             _settings.ExcludedStorageFolders.AddRange(imported.ExcludedStorageFolders);
@@ -593,12 +822,22 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
             _settings.DisabledStartupBackups.Clear();
             _settings.DisabledStartupBackups.AddRange(imported.DisabledStartupBackups);
 
-            _onGlobalHotkeyChanged?.Invoke(_settings.GlobalRamHotkeyEnabled);
+            var hotkeyRes = _onGlobalHotkeyChanged?.Invoke();
+            UpdateHotkeyStatusDisplay(hotkeyRes);
             _onSettingsReplaced?.Invoke(_settings);
             RefreshAllViews();
-            _logger.Append("الإعدادات", "استيراد الإعدادات", true, $"تم الاستيراد من: {dlg.FileName}");
+
+            bool hotkeyFailed = hotkeyRes is { Enabled: true, Registered: false };
+            _logger.Append("الإعدادات", "استيراد الإعدادات", !hotkeyFailed, $"تم الاستيراد من: {dlg.FileName}");
             RefreshLogList();
-            _statusCallback("تم استيراد الإعدادات وجداول الصيانة بنجاح.", false);
+            if (hotkeyFailed && !string.IsNullOrWhiteSpace(hotkeyRes?.ErrorMessageAr))
+            {
+                _statusCallback($"تم استيراد الإعدادات، لكن: {hotkeyRes.ErrorMessageAr}", true);
+            }
+            else
+            {
+                _statusCallback("تم استيراد الإعدادات وجداول الصيانة بنجاح.", false);
+            }
         }
         catch (Exception ex)
         {

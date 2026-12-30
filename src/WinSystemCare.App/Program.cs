@@ -14,8 +14,14 @@ internal static class Program
         CultureInfo.DefaultThreadCurrentUICulture = arabicCulture;
 
         var settingsStore = new SettingsStore();
-        var settings = settingsStore.Load();
+        var settingsLoadResult = settingsStore.LoadWithDiagnostics();
+        var settings = settingsLoadResult.Settings;
         var logger = new ExecutionLogger();
+        if (settingsLoadResult.HasError && !string.IsNullOrWhiteSpace(settingsLoadResult.WarningMessageAr))
+        {
+            logger.Append("الإعدادات", "تحميل ملف الإعدادات", false, settingsLoadResult.WarningMessageAr);
+        }
+
         var storageService = new StorageService();
         var ramService = new RamService();
         var restorePointService = new RestorePointService();
@@ -66,7 +72,8 @@ internal static class Program
             restorePointService,
             schedulerService,
             updateService,
-            startMinimized);
+            startMinimized,
+            settingsLoadResult.HasError ? settingsLoadResult.WarningMessageAr : null);
         Application.Run(mainForm);
         return 0;
     }

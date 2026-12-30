@@ -277,6 +277,7 @@ public static class WindowsNative
     public const int WmHotKey = 0x0312;
     public const uint ModAlt = 0x0001;
     public const uint ModControl = 0x0002;
+    public const uint ModShift = 0x0004;
     public const uint ModNoRepeat = 0x4000;
 
     [DllImport("user32.dll", SetLastError = true)]
