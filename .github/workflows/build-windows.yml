@@ -1,14 +1,19 @@
-name: Build Windows Executable
+name: Build and Release Windows Executable
 
 on:
   push:
     branches: [ main ]
+    tags:
+      - 'v*'
   pull_request:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
-  build-and-test:
+  build-and-release:
     runs-on: windows-latest
 
     steps:
@@ -29,19 +34,66 @@ jobs:
       - name: Run unit tests
         run: dotnet test WinSystemCare.sln -c Release --no-build --verbosity normal
 
-      - name: Publish single-file Windows x64 executable
-        run: >
-          dotnet publish src/WinSystemCare.App/WinSystemCare.App.csproj
-          -c Release
-          -r win-x64
-          --self-contained true
-          -p:PublishSingleFile=true
-          -p:IncludeNativeLibrariesForSelfExtract=true
-          -o publish/win-x64
+      - name: Publish Standalone and Light Windows x64 executables
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
 
-      - name: Upload Windows executable artifact
+          dotnet publish src/WinSystemCare.App/WinSystemCare.App.csproj `
+            -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:DebugType=none -p:DebugSymbols=false `
+            -o publish/standalone
+
+          dotnet publish src/WinSystemCare.App/WinSystemCare.App.csproj `
+            -c Release -r win-x64 -p:SelfContained=false `
+            -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=false `
+            -p:IncludeNativeLibrariesForSelfExtract=false `
+            -p:DebugType=none -p:DebugSymbols=false `
+            -o publish/light
+
+          Copy-Item publish/standalone/WinSystemCare.exe release-assets/WinSystemCare.exe
+          Copy-Item publish/light/WinSystemCare.exe release-assets/WinSystemCare-Light.exe
+
+          $h1 = (Get-FileHash release-assets/WinSystemCare.exe -Algorithm SHA256).Hash
+          $h2 = (Get-FileHash release-assets/WinSystemCare-Light.exe -Algorithm SHA256).Hash
+          @(
+            "$h1  WinSystemCare.exe",
+            "$h2  WinSystemCare-Light.exe"
+          ) | Set-Content -Path release-assets/SHA256SUMS.txt -Encoding UTF8
+
+      - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
           name: WinSystemCare-win-x64
-          path: publish/win-x64/WinSystemCare.exe
+          path: release-assets/*
           retention-days: 30
+
+      - name: Publish Official GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $notes = @"
+          ### أداة صيانة النظام ($tag)
+
+          - واجهة Windows Forms عربية أصلية (RTL) بنمط إعدادات ويندوز، متوافقة بالكامل مع قارئ الشاشة **NVDA**.
+          - قسم **حول** الجديد مع التحقق اليدوي والتلقائي عند الدخول والتنزيل والتثبيت المباشر من داخل الأداة (بدون متصفح) مع التحقق الأمني **SHA-256**.
+          - الأقسام السبعة: لوحة المعلومات، تنظيم وتحسين التخزين (مع محلل حجم المجلدات وWindows.old)، إدارة وتحسين الرام (مع الاختصار العالمي Ctrl+Alt+M)، البرامج والخدمات وبدء التشغيل، صيانة النظام وصحة الجهاز، الإعدادات والمجدول التلقائي، وحول.
+
+          #### الملفات المرفقة:
+          - **WinSystemCare.exe** (النسخة الكاملة المستقلة — موصى بها): تعمل مباشرة على Windows 10/11 (64-bit) دون الحاجة لتثبيت .NET مسبقاً.
+          - **WinSystemCare-Light.exe** (النسخة الخفيفة): حجم صغير جداً، تتطلب وجود .NET 8 Desktop Runtime.
+          - **SHA256SUMS.txt**: بصمات التحقق الأمني المستخدمة تلقائياً من داخل الأداة.
+          "@
+
+          $notes | Set-Content -Path release-notes.md -Encoding UTF8
+          gh release create $tag `
+            release-assets/WinSystemCare.exe `
+            release-assets/WinSystemCare-Light.exe `
+            release-assets/SHA256SUMS.txt `
+            --title "أداة صيانة النظام $tag" `
+            --notes-file release-notes.md

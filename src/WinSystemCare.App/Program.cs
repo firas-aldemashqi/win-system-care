@@ -24,6 +24,7 @@ internal static class Program
         var maintenanceService = new SystemMaintenanceService();
         var healthService = new HardwareHealthService();
         var schedulerService = new SchedulerService(settingsStore, logger, storageService, ramService);
+        var updateService = new UpdateService();
 
         // وضع التنفيذ الصامت بالخلفية عند الاستدعاء من Windows Task Scheduler
         int runTaskIdx = Array.FindIndex(args, a => a.Equals("--run-task", StringComparison.OrdinalIgnoreCase));
@@ -63,6 +64,7 @@ internal static class Program
             healthService,
             restorePointService,
             schedulerService,
+            updateService,
             startMinimized);
         Application.Run(mainForm);
         return 0;

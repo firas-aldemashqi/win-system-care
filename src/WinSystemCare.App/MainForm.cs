@@ -22,6 +22,7 @@ public sealed class MainForm : Form
     private readonly HardwareHealthService _healthService;
     private readonly RestorePointService _restorePointService;
     private readonly SchedulerService _schedulerService;
+    private readonly UpdateService _updateService;
 
     private readonly ListBox _navList;
     private readonly Panel _contentHost;
@@ -36,6 +37,7 @@ public sealed class MainForm : Form
     private readonly BloatwarePanel _bloatwarePanel;
     private readonly SystemHealthPanel _systemHealthPanel;
     private readonly SettingsSchedulerPanel _settingsPanel;
+    private readonly AboutPanel _aboutPanel;
     private readonly UserControl[] _sections;
 
     private DateTime _lastAutoRamRunUtc = DateTime.MinValue;
@@ -56,6 +58,7 @@ public sealed class MainForm : Form
         HardwareHealthService healthService,
         RestorePointService restorePointService,
         SchedulerService schedulerService,
+        UpdateService updateService,
         bool startMinimized = false)
     {
         _settingsStore = settingsStore;
@@ -70,6 +73,7 @@ public sealed class MainForm : Form
         _healthService = healthService;
         _restorePointService = restorePointService;
         _schedulerService = schedulerService;
+        _updateService = updateService;
 
         NvdaHelper.ApplyRtlDefaults(this);
         Text = "أداة صيانة النظام";
@@ -80,7 +84,7 @@ public sealed class MainForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         KeyPreview = true;
 
-        // بناء الأقسام الستة الرئيسية
+        // بناء الأقسام السبعة الرئيسية
         _dashboardPanel = new DashboardPanel(_ramService, _storageService, _maintenanceService, _logger, _settings, SetStatusAndAnnounce);
         _storagePanel = new StoragePanel(_storageService, _settings, _settingsStore, _logger, SetStatusAndAnnounce);
         _ramPanel = new RamPanel(_ramService, _settings, _settingsStore, _logger, SetStatusAndAnnounce);
@@ -94,8 +98,9 @@ public sealed class MainForm : Form
             SetStatusAndAnnounce,
             onGlobalHotkeyChanged: ConfigureGlobalRamHotkey,
             onSettingsReplaced: updated => { _ = _dashboardPanel.RefreshSummaryAsync(announce: false); });
+        _aboutPanel = new AboutPanel(_updateService, _logger, SetStatusAndAnnounce, RequestCleanExitForUpdate);
 
-        _sections = [_dashboardPanel, _storagePanel, _ramPanel, _bloatwarePanel, _systemHealthPanel, _settingsPanel];
+        _sections = [_dashboardPanel, _storagePanel, _ramPanel, _bloatwarePanel, _systemHealthPanel, _settingsPanel, _aboutPanel];
 
         // القائمة الجانبية على يمين الشاشة فعلياً (DockStyle.Left يُعكس إلى اليمين مع RightToLeftLayout=true)
         var navPanel = new Panel
@@ -115,7 +120,7 @@ public sealed class MainForm : Form
             Font = new Font(NvdaHelper.DefaultUiFont, FontStyle.Bold)
         };
 
-        // أسماء الأقسام فقط بدون أي أرقام منطوقة في NVDA؛ والاختصارات Alt+1 إلى Alt+6 مبرمجة داخلياً
+        // أسماء الأقسام فقط بدون أي أرقام منطوقة في NVDA؛ والاختصارات Alt+1 إلى Alt+7 مبرمجة داخلياً
         _navList = new ListBox
         {
             Dock = DockStyle.Fill,
@@ -131,7 +136,8 @@ public sealed class MainForm : Form
             "إدارة وتحسين الرام",
             "البرامج والخدمات وبدء التشغيل",
             "صيانة النظام وصحة الجهاز",
-            "الإعدادات والمجدول التلقائي"
+            "الإعدادات والمجدول التلقائي",
+            "حول"
         ]);
         _navList.KeyDown += (_, e) =>
         {
@@ -154,7 +160,7 @@ public sealed class MainForm : Form
 
         var shortcutsHint = new Label
         {
-            Text = "اختصارات سريعة:\nEnter / مسافة: فتح القسم\nF6: تبديل القائمة والمحتوى\nAlt+1..6: فتح قسم مباشر\nCtrl+Shift+R: حالة الرام\nCtrl+Alt+M: تنظيف الرام عالمياً",
+            Text = "اختصارات سريعة:\nEnter / مسافة: فتح القسم\nF6: تبديل القائمة والمحتوى\nAlt+1..7: فتح قسم مباشر\nCtrl+Shift+R: حالة الرام\nCtrl+Alt+M: تنظيف الرام عالمياً",
             Dock = DockStyle.Bottom,
             Height = 112,
             AccessibleName = "دليل الاختصارات"
@@ -236,6 +242,12 @@ public sealed class MainForm : Form
                 WindowState = FormWindowState.Minimized;
                 Hide();
             }
+
+            // البحث التلقائي الهادئ عن التحديثات عند كل دخول للأداة (يعلن فقط إذا توفر إصدار أحدث)
+            if (_settings.CheckForUpdatesOnStartup)
+            {
+                _ = _aboutPanel.CheckForUpdatesAsync(silentIfUpToDate: true);
+            }
         };
 
         FormClosing += (_, e) =>
@@ -257,6 +269,12 @@ public sealed class MainForm : Form
                 _trayIcon.Dispose();
             }
         };
+    }
+
+    private void RequestCleanExitForUpdate()
+    {
+        _allowRealClose = true;
+        Close();
     }
 
     protected override void WndProc(ref Message m)
@@ -299,6 +317,7 @@ public sealed class MainForm : Form
         if (keyData == (Keys.Alt | Keys.D4)) { SwitchSection(3); return true; }
         if (keyData == (Keys.Alt | Keys.D5)) { SwitchSection(4); return true; }
         if (keyData == (Keys.Alt | Keys.D6)) { SwitchSection(5); return true; }
+        if (keyData == (Keys.Alt | Keys.D7)) { SwitchSection(6); return true; }
 
         if (keyData == (Keys.Alt | Keys.Right) || keyData == Keys.Escape)
         {
@@ -433,6 +452,9 @@ public sealed class MainForm : Form
             case 5:
                 _settingsPanel.RefreshAllViews();
                 SetStatusAndAnnounce("تم تحديث الإعدادات والمجدول وسجل التنفيذ.", false);
+                break;
+            case 6:
+                await _aboutPanel.CheckForUpdatesAsync(silentIfUpToDate: false);
                 break;
         }
     }

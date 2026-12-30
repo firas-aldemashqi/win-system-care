@@ -16,6 +16,9 @@ public sealed class AppSettings
     // الاختصار العالمي لتنظيف الرام من أي مكان (Ctrl+Alt+M)
     public bool GlobalRamHotkeyEnabled { get; set; } = true;
 
+    // البحث التلقائي عن التحديثات عند كل تشغيل للأداة
+    public bool CheckForUpdatesOnStartup { get; set; } = true;
+
     // قوائم الاستثناءات المخصصة للمستخدم
     public List<string> ExcludedStorageFolders { get; set; } = [];
     public List<string> ExcludedRamProcesses { get; set; } = [];

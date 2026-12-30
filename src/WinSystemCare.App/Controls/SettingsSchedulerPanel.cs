@@ -186,6 +186,7 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
         optionsList.Items.Add("تفعيل التحسين التلقائي الذكي للرام عند تجاوز النسبة المحددة أدناه", false);
         optionsList.Items.Add("إعلان نتيجة التنظيف التلقائي للرام صوتياً عبر NVDA (معطّل افتراضياً منعاً للمقاطعة)", false);
         optionsList.Items.Add("تفعيل الاختصار العالمي (Ctrl+Alt+M) لتنظيف الرام السريع من أي مكان حتى أثناء التصغير", false);
+        optionsList.Items.Add("البحث التلقائي عن التحديثات عند كل تشغيل للأداة", false);
         optionsList.ItemCheck += (_, e) =>
         {
             if (e.Index == 4)
@@ -328,6 +329,7 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
         _generalOptionsList.SetItemChecked(4, _settings.AutoRamOptimizeEnabled);
         _generalOptionsList.SetItemChecked(5, _settings.AutoRamNotifyViaScreenReader);
         _generalOptionsList.SetItemChecked(6, _settings.GlobalRamHotkeyEnabled);
+        _generalOptionsList.SetItemChecked(7, _settings.CheckForUpdatesOnStartup);
 
         _numAutoRamThreshold.Value = Math.Clamp(_settings.AutoRamThresholdPercent, 50, 95);
         _numAutoRamCooldown.Value = Math.Clamp(_settings.AutoRamCooldownMinutes, 5, 240);
@@ -505,6 +507,7 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
         _settings.AutoRamOptimizeEnabled = _generalOptionsList.GetItemChecked(4);
         _settings.AutoRamNotifyViaScreenReader = _generalOptionsList.GetItemChecked(5);
         _settings.GlobalRamHotkeyEnabled = _generalOptionsList.GetItemChecked(6);
+        _settings.CheckForUpdatesOnStartup = _generalOptionsList.GetItemChecked(7);
         _settings.AutoRamThresholdPercent = (int)_numAutoRamThreshold.Value;
         _settings.AutoRamCooldownMinutes = (int)_numAutoRamCooldown.Value;
 
