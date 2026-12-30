@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <RootNamespace>WinSystemCare.App</RootNamespace>
+    <AssemblyName>WinSystemCare</AssemblyName>
+    <Product>أداة صيانة النظام</Product>
+    <Description>أداة صيانة شاملة لنظام ويندوز متوافقة مع قارئ الشاشة NVDA</Description>
+    <Version>1.0.0</Version>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\WinSystemCare.Core\WinSystemCare.Core.csproj" />
+  </ItemGroup>
+</Project>

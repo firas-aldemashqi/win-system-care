@@ -1,0 +1,382 @@
+using WinSystemCare.Core.Models;
+
+namespace WinSystemCare.Core.Safety;
+
+/// <summary>
+/// سياسة الأمان المركزية (حد الأمان) لحماية نواة ويندوز، قارئ الشاشة NVDA، خدمات الصوت، والمكونات الأساسية.
+/// </summary>
+public static class SafetyPolicy
+{
+    // عمليات قارئات الشاشة وإمكانية الوصول - محمية بشكل مطلق
+    private static readonly HashSet<string> ScreenReaderProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "nvda",
+        "nvda_slave",
+        "nvda_uiaccess",
+        "nvda_eoaproxy",
+        "narrator",
+        "jfw",
+        "jhookldr",
+        "magnify",
+        "osk",
+        "sapisvr",
+        "speechruntime",
+        "audiodg"
+    };
+
+    // عمليات نواة ويندوز والنظام الحرجة - محمية بشكل مطلق
+    private static readonly HashSet<string> CriticalSystemProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "idle",
+        "system",
+        "registry",
+        "memory compression",
+        "secure system",
+        "smss",
+        "csrss",
+        "wininit",
+        "winlogon",
+        "services",
+        "lsass",
+        "lsaiso",
+        "svchost",
+        "dwm",
+        "fontdrvhost",
+        "sihost",
+        "ctfmon",
+        "conhost",
+        "wudfhost",
+        "ntoskrnl",
+        "msmpeng",
+        "nissrv",
+        "securityhealthservice",
+        "securityhealthsystray",
+        "smartscreen",
+        "taskhostw",
+        "runtimebroker",
+        "dllhost",
+        "startmenuexperiencehost",
+        "shellexperiencehost",
+        "searchhost",
+        "textinputhost",
+        "winmgmt",
+        "vds",
+        "dashost",
+        "wlanext",
+        "applicationframehost",
+        "winsystemcare"
+    };
+
+    // عمليات مساعدة يتطلب إيقافها تحذيراً وتأكيداً صريحاً
+    private static readonly Dictionary<string, string> CautionProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["explorer"] = "إغلاق مستكشف ويندوز سيؤدي لاختفاء سطح المكتب وشريط المهام مؤقتاً حتى إعادة تشغيله.",
+        ["spoolsv"] = "إيقاف خدمة التخزين المؤقت للطباعة سيوقف عمل الطابعات مؤقتاً.",
+        ["searchindexer"] = "إيقاف فهرس البحث قد يبطئ البحث في الملفات مؤقتاً حتى يعود للعمل.",
+        ["onedrive"] = "إغلاق OneDrive سيوقف مزامنة الملفات السحابية مؤقتاً.",
+        ["msiexec"] = "توجد عملية تثبيت أو إزالة برامج قيد التشغيل؛ إيقافها قد يترك التثبيت غير مكتمل.",
+        ["tiworker"] = "عملية تحديث مكونات ويندوز تعمل حالياً؛ إيقافها قد يعطل تثبيت تحديث جارٍ.",
+        ["trustedinstaller"] = "مثبّت مكونات ويندوز يعمل حالياً؛ لا يُنصح بإيقافه أثناء التحديثات.",
+        ["taskmgr"] = "هذا هو مدير المهام في ويندوز.",
+        ["powershell"] = "طرفية PowerShell مفتوحة حالياً؛ قد تفقد أمراً قيد التنفيذ عند إغلاقها.",
+        ["pwsh"] = "طرفية PowerShell مفتوحة حالياً؛ قد تفقد أمراً قيد التنفيذ عند إغلاقها.",
+        ["cmd"] = "موجّه الأوامر مفتوح حالياً؛ قد تفقد أمراً قيد التنفيذ عند إغلاقها."
+    };
+
+    // أنماط حزم AppX الأساسية المحمية بشكل مطلق
+    private static readonly string[] ProtectedAppPatterns =
+    [
+        "Windows.ImmersiveControlPanel",
+        "Windows.CBSPreview",
+        "Microsoft.Windows.SecHealthUI",
+        "Microsoft.SecHealthUI",
+        "Microsoft.Windows.ShellExperienceHost",
+        "Microsoft.Windows.StartMenuExperienceHost",
+        "Microsoft.Windows.Search",
+        "Microsoft.Windows.CloudExperienceHost",
+        "Microsoft.Windows.OOBENetwork",
+        "Microsoft.Windows.AssignedAccessLockApp",
+        "Microsoft.LockApp",
+        "Microsoft.AAD.BrokerPlugin",
+        "Microsoft.AccountsControl",
+        "Microsoft.AsyncTextService",
+        "Microsoft.CredDialogHost",
+        "Microsoft.ECApp",
+        "Microsoft.BioEnrollment",
+        "Microsoft.Win32WebViewHost",
+        "Microsoft.Windows.NarratorQuickStart",
+        "Microsoft.Windows.Apprep.ChxApp",
+        "Microsoft.Windows.CapturePicker",
+        "Microsoft.Windows.PinningConfirmationDialog",
+        "Microsoft.Windows.XGpuEjectDialog",
+        "Microsoft.DesktopAppInstaller",
+        "Microsoft.VCLibs",
+        "Microsoft.UI.Xaml",
+        "Microsoft.NET.Native",
+        "Microsoft.WindowsAppRuntime",
+        "Microsoft.Services.Store.Engagement",
+        "MicrosoftWindows.Client",
+        "MicrosoftWindows.UndockedDevKit",
+        "NcsiUwpApp",
+        "Windows.PrintDialog",
+        "WebView",
+        "Narrator",
+        "Accessibility",
+        "1527c705-839a-4832-9118-54d4Bd6a0c89",
+        "c5e2524a-ea46-4f67-841f-6a9465d9d515",
+        "E2A4F912-2574-4A75-9BB0-0D023378592B",
+        "F46D4000-FD22-4DB4-AC8E-4E1DDDE828FE"
+    ];
+
+    // تطبيقات يتطلب حذفها تحذيراً واضحاً
+    private static readonly Dictionary<string, (string NameAr, string WarningAr)> CautionApps = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Microsoft.WindowsStore"] = ("متجر مايكروسوفت", "حذف متجر مايكروسوفت سيمنعك من تثبيت أو تحديث تطبيقات المتجر لاحقاً بسهولة."),
+        ["Microsoft.WindowsCalculator"] = ("الحاسبة", "تطبيق الحاسبة الافتراضي في ويندوز؛ يمكنك استعادته لاحقاً من المتجر."),
+        ["Microsoft.Windows.Photos"] = ("تطبيق الصور", "العارض الافتراضي للصور في ويندوز؛ ستحتاج بديلاً لفتح الصور إذا حذفته."),
+        ["Microsoft.WindowsNotepad"] = ("المفكرة", "محرر النصوص الافتراضي في ويندوز (Notepad)."),
+        ["Microsoft.WindowsCamera"] = ("الكاميرا", "تطبيق الكاميرا المدمج في ويندوز."),
+        ["Microsoft.ScreenSketch"] = ("أداة القص والتقاط الشاشة", "الأداة الافتراضية لالتقاط صور الشاشة في ويندوز."),
+        ["Microsoft.Paint"] = ("الرسام", "تطبيق الرسام الافتراضي في ويندوز."),
+        ["Microsoft.WindowsSoundRecorder"] = ("مسجل الصوت", "تطبيق تسجيل الصوت المدمج في ويندوز."),
+        ["Microsoft.WindowsAlarms"] = ("الساعة والمنبهات", "تطبيق الساعة والمنبه والمؤقت في ويندوز."),
+        ["Microsoft.WindowsTerminal"] = ("الطرفية (Windows Terminal)", "الطرفية الحديثة لتشغيل الأوامر في ويندوز."),
+        ["Microsoft.YourPhone"] = ("رابط الهاتف (Phone Link)", "تطبيق ربط الهاتف الذكي بالكمبيوتر."),
+        ["Microsoft.XboxIdentityProvider"] = ("مزوّد هوية Xbox", "قد تحتاجه بعض الألعاب أو تطبيقات مايكروسوفت لتسجيل الدخول.")
+    };
+
+    // تطبيقات مرفقة آمنة للإزالة مع أسماء ووصف واضح بالعربية
+    private static readonly Dictionary<string, (string NameAr, string DescAr)> KnownSafeBloatwareApps = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Clipchamp.Clipchamp"] = ("محرر الفيديو Clipchamp", "تطبيق مونتاج فيديو مرفق مع ويندوز ويمكن إزالته بأمان."),
+        ["Microsoft.BingNews"] = ("الأخبار (Bing News)", "تطبيق عرض الأخبار المرفق مع ويندوز."),
+        ["Microsoft.BingWeather"] = ("الطقس (Bing Weather)", "تطبيق حالة الطقس المرفق مع ويندوز."),
+        ["Microsoft.BingFinance"] = ("المال والأعمال", "تطبيق أخبار الأسواق والعملات."),
+        ["Microsoft.BingSports"] = ("الرياضة", "تطبيق الأخبار الرياضية."),
+        ["Microsoft.BingSearch"] = ("ملحق بحث Bing", "تطبيق بحث إضافي لـ Bing."),
+        ["Microsoft.GamingApp"] = ("تطبيق Xbox للألعاب", "تطبيق Xbox الرئيسي للألعاب (آمن للحذف إذا لم تستخدم ألعاب Xbox)."),
+        ["Microsoft.XboxApp"] = ("تطبيق Xbox القديم", "تطبيق Xbox المرفق مع ويندوز."),
+        ["Microsoft.XboxGameOverlay"] = ("طبقة ألعاب Xbox", "واجهة عرض فوق الألعاب أثناء اللعب."),
+        ["Microsoft.XboxGamingOverlay"] = ("شريط ألعاب Xbox (Game Bar)", "شريط تسجيل ولقطات الألعاب المرفق مع ويندوز."),
+        ["Microsoft.XboxSpeechToTextOverlay"] = ("تحويل الكلام لنص في Xbox", "ميزة خاصة بألعاب Xbox فقط ولا تؤثر على NVDA."),
+        ["Microsoft.Xbox.TCUI"] = ("واجهة مجتمع Xbox", "مكوّن إضافي خاص بمجتمع ألعاب Xbox."),
+        ["Microsoft.MicrosoftSolitaireCollection"] = ("ألعاب سوليتير", "مجموعة ألعاب الورق المرفقة مع ويندوز."),
+        ["Microsoft.GetHelp"] = ("الحصول على مساعدة (Get Help)", "تطبيق الدعم التفاعلي من مايكروسوفت."),
+        ["Microsoft.Getstarted"] = ("تلميحات البداية (Tips)", "تطبيق النصائح الإرشادية لويندوز."),
+        ["Microsoft.MicrosoftOfficeHub"] = ("تطبيق Microsoft 365 Hub", "اختصار وترويج لحزمة Microsoft 365 (لا يحذف برامج Office المثبتة)."),
+        ["Microsoft.Microsoft3DViewer"] = ("عارض ثلاثي الأبعاد", "تطبيق عرض المجسمات ثلاثية الأبعاد."),
+        ["Microsoft.MixedReality.Portal"] = ("بوابة الواقع المختلط", "تطبيق خاص بنظارات الواقع المختلط."),
+        ["Microsoft.People"] = ("الأشخاص (People)", "تطبيق جهات الاتصال المرفق."),
+        ["Microsoft.SkypeApp"] = ("سكايب (Skype)", "تطبيق المحادثات سكايب المرفق."),
+        ["Microsoft.Todos"] = ("قائمة المهام (Microsoft To Do)", "تطبيق إدارة المهام من مايكروسوفت."),
+        ["Microsoft.WindowsFeedbackHub"] = ("مركز الملاحظات (Feedback Hub)", "تطبيق إرسال الملاحظات لمايكروسوفت."),
+        ["Microsoft.WindowsMaps"] = ("الخرائط (Windows Maps)", "تطبيق الخرائط المرفق مع ويندوز."),
+        ["Microsoft.ZuneMusic"] = ("مشغل الوسائط (Media Player / Groove)", "تطبيق تشغيل الصوتيات المرفق."),
+        ["Microsoft.ZuneVideo"] = ("الأفلام والتلفزيون", "تطبيق تشغيل الفيديو المرفق."),
+        ["Microsoft.549981C3F5F10"] = ("كورتانا (Cortana)", "المساعد الصوتي القديم كورتانا."),
+        ["Microsoft.PowerAutomateDesktop"] = ("Power Automate Desktop", "تطبيق الأتمتة المكتبية من مايكروسوفت."),
+        ["Microsoft.OutlookForWindows"] = ("تطبيق Outlook الجديد", "تطبيق البريد الجديد المرفق مع ويندوز."),
+        ["MicrosoftCorporationII.QuickAssist"] = ("المساعدة السريعة (Quick Assist)", "تطبيق الدعم عن بُعد المرفق."),
+        ["MicrosoftTeams"] = ("تطبيق الدردشة Teams", "تطبيق Microsoft Teams المرفق مع ويندوز."),
+        ["MSTeams"] = ("تطبيق Microsoft Teams", "تطبيق المحادثات Teams المرفق."),
+        ["Microsoft.Copilot"] = ("تطبيق Copilot", "تطبيق المساعد الذكي Copilot المرفق.")
+    };
+
+    // خدمات ويندوز الحرجة (بما فيها الصوت والمجدول والشبكة والأمان) - محمية بشكل مطلق
+    private static readonly HashSet<string> ProtectedServices = new(StringComparer.OrdinalIgnoreCase)
+    {
+        // خدمات الصوت وإمكانية الوصول - حماية مطلقة لضمان عمل NVDA والصوت دائماً
+        "Audiosrv",
+        "AudioEndpointBuilder",
+        "MMCSS",
+        "TextInputManagementService",
+
+        // خدمات نواة ويندوز الأساسية
+        "RpcSs",
+        "RpcEptMapper",
+        "DcomLaunch",
+        "LSM",
+        "SamSs",
+        "ProfSvc",
+        "EventLog",
+        "PlugPlay",
+        "Power",
+        "BrokerInfrastructure",
+        "CoreMessagingRegistrar",
+        "CryptSvc",
+        "BFE",
+        "MpsSvc",
+        "WinDefend",
+        "SecurityHealthService",
+        "Sense",
+        "WdNisSvc",
+        "Schedule",
+        "SystemEventsBroker",
+        "TimeBrokerSvc",
+        "UserManager",
+        "VaultSvc",
+        "Winmgmt",
+        "TrustedInstaller",
+        "StateRepository",
+        "AppXSvc",
+        "Appinfo",
+        "gpsvc",
+        "SENS",
+        "EventSystem",
+        "FontCache",
+        "KeyIso",
+        "Netlogon",
+        "ShellHWDetection",
+
+        // خدمات الشبكة والإنترنت الأساسية
+        "Dhcp",
+        "Dnscache",
+        "nsi",
+        "netprofm",
+        "NlaSvc",
+        "Wcmsvc",
+        "WlanSvc",
+        "LanmanWorkstation",
+        "LanmanServer"
+    };
+
+    // خدمات اختيارية معروفة وآمنة للتعطيل أو التحويل إلى يدوي
+    private static readonly Dictionary<string, (string DescAr, SafetyLevel Level, string? WarningAr)> KnownOptionalServices = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["DiagTrack"] = ("خدمة جمع بيانات التشخيص والتتبع وإرسالها لمايكروسوفت (Telemetry).", SafetyLevel.Safe, null),
+        ["dmwappushservice"] = ("خدمة توجيه رسائل الدفع والقياس عن بُعد.", SafetyLevel.Safe, null),
+        ["Fax"] = ("خدمة إرسال واستقبال الفاكس عبر الكمبيوتر.", SafetyLevel.Safe, null),
+        ["MapsBroker"] = ("خدمة إدارة الخرائط المحمّلة دون اتصال.", SafetyLevel.Safe, null),
+        ["RetailDemo"] = ("خدمة وضع العرض الترويجي للأجهزة في المتاجر.", SafetyLevel.Safe, null),
+        ["XblAuthManager"] = ("خدمة إدارة مصادقة حسابات Xbox Live.", SafetyLevel.Safe, null),
+        ["XblGameSave"] = ("خدمة حفظ تقدم ألعاب Xbox سحابياً.", SafetyLevel.Safe, null),
+        ["XboxGipSvc"] = ("خدمة ملحقات وأذرع التحكم الخاصة بـ Xbox.", SafetyLevel.Safe, null),
+        ["XboxNetApiSvc"] = ("خدمة شبكات ألعاب Xbox Live.", SafetyLevel.Safe, null),
+        ["RemoteRegistry"] = ("تسمح بتعديل سجل النظام عن بُعد (تعطيلها يزيد الأمان).", SafetyLevel.Safe, null),
+        ["WerSvc"] = ("خدمة إرسال تقارير أخطاء ويندوز عند تعطل البرامج.", SafetyLevel.Safe, null),
+        ["WpcMonSvc"] = ("خدمة الرقابة الأبوية من مايكروسوفت.", SafetyLevel.Safe, null),
+        ["SysMain"] = ("خدمة التحميل المسبق للتطبيقات (Superfetch)؛ قد يقلل تعطيلها استهلاك القرص والرام لكنه قد يبطئ فتح بعض البرامج قليلاً.", SafetyLevel.Caution, "تعطيل SysMain آمن للنظام لكنه يوقف التحميل المسبق للبرامج التي تستخدمها بكثرة."),
+        ["Spooler"] = ("خدمة الطباعة (Print Spooler)؛ يمكن تعطيلها إذا لم تكن تستخدم أي طابعة.", SafetyLevel.Caution, "تعطيل هذه الخدمة سيوقف الطباعة (بما في ذلك الطباعة إلى PDF) حتى إعادة تفعيلها."),
+        ["WSearch"] = ("خدمة فهرسة البحث في ويندوز؛ تعطيلها يقلل استهلاك القرص لكنه يبطئ البحث في الملفات.", SafetyLevel.Caution, "تعطيل فهرسة البحث سيجعل البحث داخل مجلدات ويندوز أبطأ."),
+        ["bthserv"] = ("خدمة البلوتوث؛ يمكن تعطيلها إذا لم تستخدم أجهزة بلوتوث.", SafetyLevel.Caution, "تعطيل خدمة البلوتوث سيوقف سماعات ولوحات مفاتيح البلوتوث فوراً."),
+        ["wuauserv"] = ("خدمة تحديثات ويندوز (Windows Update).", SafetyLevel.Caution, "تعطيل تحديثات ويندوز يوقف التحديثات الأمنية؛ يُفضّل تحويلها إلى (يدوي) بدلاً من تعطيلها بالكامل.")
+    };
+
+    public static SafetyDecision EvaluateProcess(string processName, int processId, IEnumerable<string>? userWhitelist = null)
+    {
+        var normalized = NormalizeProcessName(processName);
+
+        if (processId <= 4)
+        {
+            return SafetyDecision.Protected("عملية نواة أساسية لنظام ويندوز.");
+        }
+
+        if (processId == Environment.ProcessId || normalized.Equals("winsystemcare", StringComparison.OrdinalIgnoreCase))
+        {
+            return SafetyDecision.Protected("عملية أداة صيانة النظام نفسها.");
+        }
+
+        if (ScreenReaderProcesses.Contains(normalized))
+        {
+            return SafetyDecision.Protected("عملية قارئ الشاشة أو نظام الصوت — محمية تلقائياً لضمان استمرار النطق والصوت.");
+        }
+
+        if (CriticalSystemProcesses.Contains(normalized))
+        {
+            return SafetyDecision.Protected("عملية أساسية لنظام ويندوز؛ إيقافها قد يسبب تعليق الجهاز أو الشاشة الزرقاء.");
+        }
+
+        if (userWhitelist != null && userWhitelist.Any(w => NormalizeProcessName(w).Equals(normalized, StringComparison.OrdinalIgnoreCase)))
+        {
+            return SafetyDecision.Protected("عملية مضافة في قائمة الاستثناءات الخاصة بك.");
+        }
+
+        if (CautionProcesses.TryGetValue(normalized, out var warning))
+        {
+            return SafetyDecision.Caution("عملية مساعدة للنظام تتطلب حذراً.", warning);
+        }
+
+        return SafetyDecision.Safe("تطبيق مستخدم عادي يمكن تقليص ذاكرته أو إغلاقه بأمان.");
+    }
+
+    public static SafetyDecision EvaluateAppPackage(string packageName, out string displayNameAr, out string descriptionAr)
+    {
+        if (string.IsNullOrWhiteSpace(packageName))
+        {
+            displayNameAr = "حزمة غير معروفة";
+            descriptionAr = string.Empty;
+            return SafetyDecision.Protected("اسم حزمة غير صالح.");
+        }
+
+        if (ProtectedAppPatterns.Any(p => packageName.Contains(p, StringComparison.OrdinalIgnoreCase)))
+        {
+            displayNameAr = packageName;
+            descriptionAr = "مكوّن أساسي لنظام ويندوز أو حزمة تشغيل تعتمد عليها تطبيقات النظام.";
+            return SafetyDecision.Protected("مكوّن أساسي لنظام ويندوز أو إمكانية الوصول ومقفل ضد الحذف.");
+        }
+
+        if (KnownSafeBloatwareApps.TryGetValue(packageName, out var safeInfo))
+        {
+            displayNameAr = safeInfo.NameAr;
+            descriptionAr = safeInfo.DescAr;
+            return SafetyDecision.Safe("تطبيق مرفق غير أساسي ويمكن إزالته بأمان.");
+        }
+
+        if (CautionApps.TryGetValue(packageName, out var cautionInfo))
+        {
+            displayNameAr = cautionInfo.NameAr;
+            descriptionAr = cautionInfo.WarningAr;
+            return SafetyDecision.Caution("تطبيق مدمج قد تحتاجه لاحقاً.", cautionInfo.WarningAr);
+        }
+
+        // أي تطبيق غير مصنف صراحةً يُعامل بحذر لحماية المستخدم
+        displayNameAr = packageName;
+        descriptionAr = "تطبيق مثبت في النظام؛ تحقق من وظيفته قبل حذفه.";
+        return SafetyDecision.Caution(
+            "تطبيق غير مدرج في قائمة التطبيقات الثانوية المعروفة.",
+            $"التطبيق ({packageName}) غير مصنف كتطبيق ثانوي معتاد. تأكد أنك لا تحتاجه قبل الحذف.");
+    }
+
+    public static SafetyDecision EvaluateWindowsService(string serviceName, out string descriptionAr)
+    {
+        if (string.IsNullOrWhiteSpace(serviceName))
+        {
+            descriptionAr = string.Empty;
+            return SafetyDecision.Protected("اسم خدمة غير صالح.");
+        }
+
+        if (ProtectedServices.Contains(serviceName))
+        {
+            descriptionAr = serviceName.Equals("Audiosrv", StringComparison.OrdinalIgnoreCase) ||
+                            serviceName.Equals("AudioEndpointBuilder", StringComparison.OrdinalIgnoreCase)
+                ? "خدمة الصوت الأساسية في ويندوز — محمية تلقائياً لضمان استمرار عمل قارئ الشاشة NVDA."
+                : "خدمة أساسية ضرورية لاستقرار ويندوز والشبكة والأمان.";
+            return SafetyDecision.Protected(descriptionAr);
+        }
+
+        if (KnownOptionalServices.TryGetValue(serviceName, out var info))
+        {
+            descriptionAr = info.DescAr;
+            return info.Level == SafetyLevel.Safe
+                ? SafetyDecision.Safe("خدمة اختيارية غير أساسية ويمكن تعطيلها أو تحويلها إلى يدوي بأمان.")
+                : SafetyDecision.Caution("خدمة قد تؤثر على ميزة معينة.", info.WarningAr ?? info.DescAr);
+        }
+
+        // قاعدة أمان صارمة: أي خدمة غير معروفة تُصنّف "يتطلب حذراً" ولا تُصنّف "آمن" أبداً
+        descriptionAr = "خدمة نظام أو برنامج مثبت؛ تأكد من عدم اعتماد برامجك عليها قبل تعديلها.";
+        return SafetyDecision.Caution(
+            "خدمة غير مدرجة ضمن القائمة الاختيارية المعروفة.",
+            $"الخدمة ({serviceName}) غير مصنفة كخدمة اختيارية شائعة. سيُحفظ نسخ احتياطي لحالتها الأصلية قبل التعديل لتتمكن من استعادتها.");
+    }
+
+    public static IReadOnlyCollection<string> GetKnownOptionalServiceNames() => KnownOptionalServices.Keys;
+
+    public static string NormalizeProcessName(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return string.Empty;
+        var trimmed = name.Trim();
+        return trimmed.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+            ? trimmed[..^4]
+            : trimmed;
+    }
+}

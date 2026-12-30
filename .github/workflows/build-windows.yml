@@ -1,0 +1,47 @@
+name: Build Windows Executable
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore WinSystemCare.sln
+
+      - name: Build solution (Release)
+        run: dotnet build WinSystemCare.sln -c Release --no-restore
+
+      - name: Run unit tests
+        run: dotnet test WinSystemCare.sln -c Release --no-build --verbosity normal
+
+      - name: Publish single-file Windows x64 executable
+        run: >
+          dotnet publish src/WinSystemCare.App/WinSystemCare.App.csproj
+          -c Release
+          -r win-x64
+          --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -o publish/win-x64
+
+      - name: Upload Windows executable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WinSystemCare-win-x64
+          path: publish/win-x64/WinSystemCare.exe
+          retention-days: 30

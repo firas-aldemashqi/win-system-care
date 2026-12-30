@@ -1,0 +1,663 @@
+using System.Diagnostics;
+using WinSystemCare.App.Accessibility;
+using WinSystemCare.App.Dialogs;
+using WinSystemCare.Core.Models;
+using WinSystemCare.Core.Services;
+
+namespace WinSystemCare.App.Controls;
+
+public sealed class StoragePanel : UserControl
+{
+    private readonly StorageService _storageService;
+    private readonly AppSettings _settings;
+    private readonly SettingsStore _settingsStore;
+    private readonly ExecutionLogger _logger;
+    private readonly Action<string, bool> _statusCallback;
+
+    private List<StorageCategoryItem> _categories;
+    private readonly ListView _categoriesList;
+    private readonly Label _scanTotalLabel;
+
+    // تبويب الملفات الكبيرة
+    private readonly TextBox _largeFolderBox;
+    private readonly NumericUpDown _largeMinMbNum;
+    private readonly ListView _largeFilesList;
+
+    // تبويب الملفات المكررة
+    private readonly TextBox _dupFolderBox;
+    private readonly NumericUpDown _dupMinKbNum;
+    private readonly ListView _dupFilesList;
+
+    // تبويب المجلدات الفارغة
+    private readonly TextBox _emptyFolderBox;
+    private readonly ListView _emptyFoldersList;
+
+    // تبويب الأقراص والاستثناءات
+    private readonly ListView _drivesList;
+    private readonly ListBox _excludedFoldersList;
+    private List<DriveSummaryItem> _drives = [];
+
+    public StoragePanel(
+        StorageService storageService,
+        AppSettings settings,
+        SettingsStore settingsStore,
+        ExecutionLogger logger,
+        Action<string, bool> statusCallback)
+    {
+        _storageService = storageService;
+        _settings = settings;
+        _settingsStore = settingsStore;
+        _logger = logger;
+        _statusCallback = statusCallback;
+
+        NvdaHelper.ApplyRtlDefaults(this);
+        Dock = DockStyle.Fill;
+        AccessibleName = "تنظيم وتحسين التخزين";
+
+        _categories = _storageService.BuildDefaultCategories();
+
+        var root = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            Padding = new Padding(10),
+            RowCount = 2,
+            ColumnCount = 1
+        };
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        root.Controls.Add(NvdaHelper.CreateHeading("تنظيم وتحسين التخزين — تحكم كامل وفحص قبل التنظيف"), 0, 0);
+
+        var tabs = new TabControl
+        {
+            Dock = DockStyle.Fill,
+            RightToLeft = RightToLeft.Yes,
+            RightToLeftLayout = true,
+            AccessibleName = "تبويبات أدوات التخزين"
+        };
+
+        // 1. تبويب التنظيف المتقدم
+        var cleanTab = new TabPage("تنظيف التخزين") { Padding = new Padding(8) };
+        (_categoriesList, _scanTotalLabel) = BuildCleanTab(cleanTab);
+
+        // 2. تبويب الملفات الكبيرة
+        var largeTab = new TabPage("الملفات الكبيرة") { Padding = new Padding(8) };
+        (_largeFolderBox, _largeMinMbNum, _largeFilesList) = BuildLargeFilesTab(largeTab);
+
+        // 3. تبويب الملفات المكررة
+        var dupTab = new TabPage("الملفات المكررة") { Padding = new Padding(8) };
+        (_dupFolderBox, _dupMinKbNum, _dupFilesList) = BuildDuplicateFilesTab(dupTab);
+
+        // 4. تبويب المجلدات الفارغة
+        var emptyTab = new TabPage("المجلدات الفارغة") { Padding = new Padding(8) };
+        (_emptyFolderBox, _emptyFoldersList) = BuildEmptyFoldersTab(emptyTab);
+
+        // 5. تبويب الأقراص والاستثناءات
+        var drivesTab = new TabPage("الأقراص والاستثناءات") { Padding = new Padding(8) };
+        (_drivesList, _excludedFoldersList) = BuildDrivesAndExclusionsTab(drivesTab);
+
+        tabs.TabPages.AddRange([cleanTab, largeTab, dupTab, emptyTab, drivesTab]);
+        root.Controls.Add(tabs, 0, 1);
+        Controls.Add(root);
+
+        PopulateCategoriesList();
+        PopulateExcludedFolders();
+    }
+
+    private (ListView, Label) BuildCleanTab(TabPage tab)
+    {
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        var totalLabel = new Label
+        {
+            Text = "اضغط (فحص الكل) لمعاينة المساحة القابلة للتحرير قبل أي حذف.",
+            AutoSize = true,
+            AccessibleName = "ملخص فحص التخزين",
+            Margin = new Padding(4, 4, 4, 8)
+        };
+
+        var list = NvdaHelper.CreateAccessibleListView(
+            "قائمة فئات تنظيف التخزين",
+            "استخدم مفتاح المسافة لتحديد أو إلغاء تحديد كل فئة تنظيف",
+            checkBoxes: true);
+        list.Columns.Add("الفئة", 250);
+        list.Columns.Add("المجموعة", 150);
+        list.Columns.Add("الحجم المكتشف", 110);
+        list.Columns.Add("الملفات", 75);
+        list.Columns.Add("مستوى الأمان", 105);
+        list.Columns.Add("الوصف", 260);
+        list.ItemChecked += (_, e) =>
+        {
+            if (e.Item.Tag is StorageCategoryItem cat)
+                cat.IsSelected = e.Item.Checked;
+        };
+
+        var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
+        bar.Controls.Add(NvdaHelper.CreateAccessibleButton("فحص الكل", "فحص جميع فئات التخزين دون حذف أي ملف", async (_, _) => await ScanAllAsync(), 130));
+        bar.Controls.Add(NvdaHelper.CreateAccessibleButton("تنظيف المحدد فقط", "تنظيف الفئات المحددة فقط", async (_, _) => await CleanSelectedAsync(), 155));
+        bar.Controls.Add(NvdaHelper.CreateAccessibleButton("تحديد الآمن فقط", "تحديد جميع الخيارات الآمنة وإلغاء ما يتطلب حذراً", (_, _) => SelectSafeOnly(), 145));
+        bar.Controls.Add(NvdaHelper.CreateAccessibleButton("إلغاء تحديد الكل", "إلغاء تحديد جميع الفئات", (_, _) => SetAllChecks(false), 145));
+
+        layout.Controls.Add(totalLabel, 0, 0);
+        layout.Controls.Add(list, 0, 1);
+        layout.Controls.Add(bar, 0, 2);
+        tab.Controls.Add(layout);
+
+        return (list, totalLabel);
+    }
+
+    private (TextBox, NumericUpDown, ListView) BuildLargeFilesTab(TabPage tab)
+    {
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        var top = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
+        top.Controls.Add(new Label { Text = "المجلد:", AutoSize = true, Margin = new Padding(4, 8, 4, 4) });
+        var folderBox = new TextBox
+        {
+            Width = 310,
+            Text = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            AccessibleName = "مسار مجلد البحث عن الملفات الكبيرة"
+        };
+        top.Controls.Add(folderBox);
+        top.Controls.Add(NvdaHelper.CreateAccessibleButton("استعراض...", "اختيار مجلد للبحث عن الملفات الكبيرة", (_, _) => BrowseFolderInto(folderBox), 100));
+        top.Controls.Add(new Label { Text = "أكبر من (ميجابايت):", AutoSize = true, Margin = new Padding(6, 8, 4, 4) });
+        var minMb = new NumericUpDown { Minimum = 1, Maximum = 50000, Value = 100, Width = 80, AccessibleName = "الحد الأدنى للحجم بالميجابايت" };
+        top.Controls.Add(minMb);
+        top.Controls.Add(NvdaHelper.CreateAccessibleButton("بحث", "بدء البحث عن الملفات الكبيرة", async (_, _) => await SearchLargeFilesAsync(), 95));
+
+        var list = NvdaHelper.CreateAccessibleListView("نتائج الملفات الكبيرة", "قائمة أكبر الملفات في المجلد المختار");
+        list.Columns.Add("اسم الملف", 220);
+        list.Columns.Add("الحجم", 110);
+        list.Columns.Add("آخر تعديل", 140);
+        list.Columns.Add("المسار الكامل", 420);
+
+        var bottom = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
+        bottom.Controls.Add(NvdaHelper.CreateAccessibleButton("حذف الملف المحدد", "حذف الملف المحدد (إلى سلة المحذوفات وفق الإعدادات)", (_, _) => DeleteSelectedLargeFile(), 165));
+        bottom.Controls.Add(NvdaHelper.CreateAccessibleButton("فتح موقع الملف", "فتح المجلد المحتوي على الملف في مستكشف ويندوز", (_, _) => OpenSelectedLargeFileFolder(), 150));
+
+        layout.Controls.Add(top, 0, 0);
+        layout.Controls.Add(list, 0, 1);
+        layout.Controls.Add(bottom, 0, 2);
+        tab.Controls.Add(layout);
+
+        return (folderBox, minMb, list);
+    }
+
+    private (TextBox, NumericUpDown, ListView) BuildDuplicateFilesTab(TabPage tab)
+    {
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        var top = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
+        top.Controls.Add(new Label { Text = "المجلد:", AutoSize = true, Margin = new Padding(4, 8, 4, 4) });
+        var folderBox = new TextBox
+        {
+            Width = 300,
+            Text = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            AccessibleName = "مسار فحص الملفات المكررة"
+        };
+        top.Controls.Add(folderBox);
+        top.Controls.Add(NvdaHelper.CreateAccessibleButton("استعراض...", "اختيار مجلد لفحص الملفات المكررة", (_, _) => BrowseFolderInto(folderBox), 100));
+        top.Controls.Add(new Label { Text = "أكبر من (كيلوبايت):", AutoSize = true, Margin = new Padding(6, 8, 4, 4) });
+        var minKb = new NumericUpDown { Minimum = 1, Maximum = 1000000, Value = 100, Width = 85, AccessibleName = "الحد الأدنى لحجم الملف المكرر بالكيلوبايت" };
+        top.Controls.Add(minKb);
+        top.Controls.Add(NvdaHelper.CreateAccessibleButton("فحص المكررات", "مقارنة الملفات بدقة SHA-256 لاكتشاف المكررات", async (_, _) => await FindDuplicatesAsync(), 130));
+
+        var list = NvdaHelper.CreateAccessibleListView(
+            "قائمة الملفات المكررة",
+            "يتم تحديد النسخ المكررة الزائدة تلقائياً مع إبقاء النسخة الأصلية الأولى غير محددة للأمان",
+            checkBoxes: true);
+        list.Columns.Add("المجموعة", 80);
+        list.Columns.Add("الحالة", 120);
+        list.Columns.Add("الحجم", 110);
+        list.Columns.Add("المسار الكامل", 550);
+
+        var bottom = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
+        bottom.Controls.Add(NvdaHelper.CreateAccessibleButton("حذف المكررات المحددة", "نقل النسخ المكررة المحددة إلى سلة المحذوفات مع إبقاء الأصل", (_, _) => DeleteSelectedDuplicates(), 200));
+
+        layout.Controls.Add(top, 0, 0);
+        layout.Controls.Add(list, 0, 1);
+        layout.Controls.Add(bottom, 0, 2);
+        tab.Controls.Add(layout);
+
+        return (folderBox, minKb, list);
+    }
+
+    private (TextBox, ListView) BuildEmptyFoldersTab(TabPage tab)
+    {
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        var top = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
+        top.Controls.Add(new Label { Text = "المجلد:", AutoSize = true, Margin = new Padding(4, 8, 4, 4) });
+        var folderBox = new TextBox
+        {
+            Width = 360,
+            Text = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            AccessibleName = "مسار البحث عن المجلدات الفارغة"
+        };
+        top.Controls.Add(folderBox);
+        top.Controls.Add(NvdaHelper.CreateAccessibleButton("استعراض...", "اختيار مجلد لفحص المجلدات الفارغة", (_, _) => BrowseFolderInto(folderBox), 100));
+        top.Controls.Add(NvdaHelper.CreateAccessibleButton("فحص المجلدات الفارغة", "البحث عن جميع المجلدات الفارغة داخل المسار", async (_, _) => await FindEmptyFoldersAsync(), 170));
+
+        var list = NvdaHelper.CreateAccessibleListView("قائمة المجلدات الفارغة", "المجلدات الفارغة المكتشفة", checkBoxes: true);
+        list.Columns.Add("مسار المجلد الفارغ", 800);
+
+        var bottom = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
+        bottom.Controls.Add(NvdaHelper.CreateAccessibleButton("حذف المجلدات الفارغة المحددة", "حذف المجلدات الفارغة المحددة فقط", (_, _) => DeleteSelectedEmptyFolders(), 220));
+
+        layout.Controls.Add(top, 0, 0);
+        layout.Controls.Add(list, 0, 1);
+        layout.Controls.Add(bottom, 0, 2);
+        tab.Controls.Add(layout);
+
+        return (folderBox, list);
+    }
+
+    private (ListView, ListBox) BuildDrivesAndExclusionsTab(TabPage tab)
+    {
+        var split = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
+        split.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
+        split.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
+
+        // الأقراص
+        var driveGroup = new GroupBox { Text = "تحسين الأقراص الذكي (TRIM لأقراص SSD وإلغاء التجزئة لـ HDD)", Dock = DockStyle.Fill, Padding = new Padding(8) };
+        var dLayout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
+        dLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        dLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        var drivesList = NvdaHelper.CreateAccessibleListView("قائمة الأقراص الثابتة", "يعرض الأقراص ونوعها والمساحة الحرة");
+        drivesList.Columns.Add("القرص", 90);
+        drivesList.Columns.Add("الاسم", 140);
+        drivesList.Columns.Add("نوع القرص", 190);
+        drivesList.Columns.Add("نسبة الاستخدام", 110);
+        drivesList.Columns.Add("المساحة الحرة", 130);
+        drivesList.Columns.Add("الإجمالي", 130);
+
+        var dBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
+        dBar.Controls.Add(NvdaHelper.CreateAccessibleButton("تحديث الأقراص", "إعادة قراءة قائمة الأقراص", async (_, _) => await RefreshDrivesAsync(), 140));
+        dBar.Controls.Add(NvdaHelper.CreateAccessibleButton("تحسين القرص المحدد", "تنفيذ TRIM لـ SSD أو Defrag لـ HDD تلقائياً", async (_, _) => await OptimizeSelectedDriveAsync(), 180));
+
+        dLayout.Controls.Add(drivesList, 0, 0);
+        dLayout.Controls.Add(dBar, 0, 1);
+        driveGroup.Controls.Add(dLayout);
+
+        // قائمة الاستثناءات
+        var exGroup = new GroupBox { Text = "قائمة المجلدات المستثناة (لا تُفحص ولا تُنظف أبداً)", Dock = DockStyle.Fill, Padding = new Padding(8) };
+        var eLayout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
+        eLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        eLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        var exList = new ListBox
+        {
+            Dock = DockStyle.Fill,
+            AccessibleName = "قائمة المجلدات المستثناة من التخزين"
+        };
+
+        var eBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
+        eBar.Controls.Add(NvdaHelper.CreateAccessibleButton("إضافة مجلد مستثنى", "اختيار مجلد لاستثنائه نهائياً من الفحص والتنظيف", (_, _) => AddExcludedFolder(), 170));
+        eBar.Controls.Add(NvdaHelper.CreateAccessibleButton("إزالة المجلد المحدد", "إزالة المجلد المختار من قائمة الاستثناءات", (_, _) => RemoveSelectedExcludedFolder(), 170));
+
+        eLayout.Controls.Add(exList, 0, 0);
+        eLayout.Controls.Add(eBar, 0, 1);
+        exGroup.Controls.Add(eLayout);
+
+        split.Controls.Add(driveGroup, 0, 0);
+        split.Controls.Add(exGroup, 0, 1);
+        tab.Controls.Add(split);
+
+        return (drivesList, exList);
+    }
+
+    private void PopulateCategoriesList()
+    {
+        _categoriesList.BeginUpdate();
+        _categoriesList.Items.Clear();
+        foreach (var cat in _categories)
+        {
+            var sizeText = cat.IsCommandBased ? "تنظيف بأمر نظام" : ByteSizeFormatter.Format(cat.ScannedBytes);
+            var filesText = cat.IsCommandBased ? "-" : cat.ScannedFilesCount.ToString();
+            var item = new ListViewItem(cat.DisplayNameAr)
+            {
+                Checked = cat.IsSelected,
+                Tag = cat
+            };
+            item.SubItems.Add(cat.GroupNameAr);
+            item.SubItems.Add(sizeText);
+            item.SubItems.Add(filesText);
+            item.SubItems.Add(cat.Safety.ToArabicLabel());
+            item.SubItems.Add(cat.DescriptionAr);
+            _categoriesList.Items.Add(item);
+        }
+        _categoriesList.EndUpdate();
+    }
+
+    public async Task RefreshDrivesAsync()
+    {
+        _drives = await _storageService.GetDrivesSummaryAsync();
+        _drivesList.BeginUpdate();
+        _drivesList.Items.Clear();
+        foreach (var d in _drives)
+        {
+            var item = new ListViewItem(d.Name) { Tag = d };
+            item.SubItems.Add(d.VolumeLabel);
+            item.SubItems.Add(d.MediaTypeAr);
+            item.SubItems.Add($"{d.UsedPercent:0.0}%");
+            item.SubItems.Add(ByteSizeFormatter.Format(d.FreeBytes));
+            item.SubItems.Add(ByteSizeFormatter.Format(d.TotalBytes));
+            _drivesList.Items.Add(item);
+        }
+        _drivesList.EndUpdate();
+    }
+
+    private async Task ScanAllAsync()
+    {
+        _statusCallback("جارٍ فحص التخزين...", false);
+        var progress = new Progress<string>(msg => _scanTotalLabel.Text = msg);
+        var summary = await _storageService.ScanCategoriesAsync(_categories, _settings.ExcludedStorageFolders, progress);
+        PopulateCategoriesList();
+        var msg = $"اكتمل الفحص: تم العثور على {ByteSizeFormatter.Format(summary.TotalBytes)} في {summary.TotalFiles} ملف قابل للتنظيف.";
+        _scanTotalLabel.Text = msg;
+        _statusCallback(msg, false);
+    }
+
+    private async Task CleanSelectedAsync()
+    {
+        var selected = _categories.Where(c => c.IsSelected).ToList();
+        if (selected.Count == 0)
+        {
+            _statusCallback("لم تحدد أي فئة للتنظيف.", true);
+            return;
+        }
+
+        var cautionItems = selected.Where(c => c.Safety == SafetyLevel.Caution).ToList();
+        if (cautionItems.Count > 0)
+        {
+            var notes = string.Join(Environment.NewLine, cautionItems.Select(c => $"- {c.DisplayNameAr}: {c.CautionNoteAr}"));
+            if (!SafetyConfirmDialog.Confirm(this, "تأكيد خيارات تتطلب حذراً",
+                $"اخترت عناصر تتطلب حذراً قبل التنظيف:{Environment.NewLine}{notes}{Environment.NewLine}{Environment.NewLine}هل تريد المتابعة؟"))
+            {
+                _statusCallback("تم إلغاء عملية التنظيف.", false);
+                return;
+            }
+        }
+
+        _statusCallback("جارٍ تنظيف الفئات المحددة...", false);
+        var progress = new Progress<string>(msg => _scanTotalLabel.Text = msg);
+        var res = await _storageService.CleanCategoriesAsync(selected, _settings.ExcludedStorageFolders, progress);
+        await _storageService.ScanCategoriesAsync(_categories, _settings.ExcludedStorageFolders);
+        PopulateCategoriesList();
+
+        var summary = $"اكتمل التنظيف: تم تحرير {ByteSizeFormatter.Format(res.FreedBytes)} وحذف {res.DeletedFilesCount} ملف (تم تخطي {res.SkippedFilesCount} ملف قيد الاستخدام).";
+        _scanTotalLabel.Text = summary;
+        _logger.Append("يدوي", "تنظيف التخزين", true, summary);
+        _statusCallback(summary, false);
+    }
+
+    private void SelectSafeOnly()
+    {
+        foreach (var cat in _categories)
+            cat.IsSelected = cat.Safety == SafetyLevel.Safe;
+        PopulateCategoriesList();
+        _statusCallback("تم تحديد جميع فئات التخزين الآمنة فقط.", false);
+    }
+
+    private void SetAllChecks(bool isChecked)
+    {
+        foreach (var cat in _categories)
+            cat.IsSelected = isChecked;
+        PopulateCategoriesList();
+        _statusCallback(isChecked ? "تم تحديد الكل." : "تم إلغاء تحديد جميع فئات التخزين.", false);
+    }
+
+    private async Task SearchLargeFilesAsync()
+    {
+        var folder = _largeFolderBox.Text.Trim();
+        if (!Directory.Exists(folder))
+        {
+            _statusCallback("المجلد المحدد غير موجود.", true);
+            return;
+        }
+
+        long minBytes = (long)_largeMinMbNum.Value * 1024L * 1024L;
+        _statusCallback("جارٍ البحث عن الملفات الكبيرة...", false);
+        var files = await _storageService.FindLargeFilesAsync(folder, minBytes, _settings.ExcludedStorageFolders);
+
+        _largeFilesList.BeginUpdate();
+        _largeFilesList.Items.Clear();
+        foreach (var f in files)
+        {
+            var item = new ListViewItem(f.FileName) { Tag = f };
+            item.SubItems.Add(ByteSizeFormatter.Format(f.SizeBytes));
+            item.SubItems.Add(f.LastModified.ToString("yyyy-MM-dd HH:mm"));
+            item.SubItems.Add(f.FullPath);
+            _largeFilesList.Items.Add(item);
+        }
+        _largeFilesList.EndUpdate();
+
+        _statusCallback($"تم العثور على {files.Count} ملف كبير.", false);
+    }
+
+    private void DeleteSelectedLargeFile()
+    {
+        if (_largeFilesList.SelectedItems.Count == 0 || _largeFilesList.SelectedItems[0].Tag is not LargeFileItem file)
+        {
+            _statusCallback("يرجى اختيار ملف أولاً.", true);
+            return;
+        }
+
+        var modeText = _settings.DeletePersonalFilesToRecycleBin ? "نقل الملف إلى سلة المحذوفات" : "حذف الملف نهائياً";
+        if (!SafetyConfirmDialog.Confirm(this, "تأكيد حذف ملف",
+            $"هل تريد {modeText}؟{Environment.NewLine}الملف: {file.FullPath}{Environment.NewLine}الحجم: {ByteSizeFormatter.Format(file.SizeBytes)}",
+            "نعم، متابعة الحذف"))
+            return;
+
+        if (_storageService.DeleteFileSafely(file.FullPath, _settings.DeletePersonalFilesToRecycleBin))
+        {
+            _largeFilesList.SelectedItems[0].Remove();
+            _logger.Append("يدوي", "حذف ملف كبير", true, $"تم حذف {file.FileName} ({ByteSizeFormatter.Format(file.SizeBytes)})");
+            _statusCallback($"تم حذف الملف ({file.FileName}) بنجاح.", false);
+        }
+        else
+        {
+            _statusCallback($"تعذر حذف الملف ({file.FileName}).", true);
+        }
+    }
+
+    private void OpenSelectedLargeFileFolder()
+    {
+        if (_largeFilesList.SelectedItems.Count == 0 || _largeFilesList.SelectedItems[0].Tag is not LargeFileItem file)
+            return;
+
+        try
+        {
+            if (OperatingSystem.IsWindows())
+                Process.Start("explorer.exe", $"/select,\"{file.FullPath}\"");
+        }
+        catch { }
+    }
+
+    private async Task FindDuplicatesAsync()
+    {
+        var folder = _dupFolderBox.Text.Trim();
+        if (!Directory.Exists(folder))
+        {
+            _statusCallback("المجلد المحدد غير موجود.", true);
+            return;
+        }
+
+        long minBytes = (long)_dupMinKbNum.Value * 1024L;
+        _statusCallback("جارٍ فحص الملفات المكررة عبر بصمة SHA-256...", false);
+        var groups = await _storageService.FindDuplicateFilesAsync(folder, minBytes, _settings.ExcludedStorageFolders);
+
+        _dupFilesList.BeginUpdate();
+        _dupFilesList.Items.Clear();
+        int groupIndex = 1;
+        foreach (var g in groups)
+        {
+            for (int i = 0; i < g.FilePaths.Count; i++)
+            {
+                bool isOriginal = i == 0;
+                var item = new ListViewItem($"#{groupIndex}")
+                {
+                    Checked = !isOriginal,
+                    Tag = g.FilePaths[i]
+                };
+                item.SubItems.Add(isOriginal ? "الأصل (محفوظ)" : "نسخة مكررة");
+                item.SubItems.Add(ByteSizeFormatter.Format(g.FileSizeBytes));
+                item.SubItems.Add(g.FilePaths[i]);
+                _dupFilesList.Items.Add(item);
+            }
+            groupIndex++;
+        }
+        _dupFilesList.EndUpdate();
+
+        long reclaimable = groups.Sum(g => g.ReclaimableBytes);
+        _statusCallback($"تم العثور على {groups.Count} مجموعة ملفات مكررة بمساحة قابلة للتوفير قدرها {ByteSizeFormatter.Format(reclaimable)}.", false);
+    }
+
+    private void DeleteSelectedDuplicates()
+    {
+        var checkedItems = _dupFilesList.CheckedItems.Cast<ListViewItem>().ToList();
+        if (checkedItems.Count == 0)
+        {
+            _statusCallback("لا توجد نسخ مكررة محددة للحذف.", true);
+            return;
+        }
+
+        if (!SafetyConfirmDialog.Confirm(this, "تأكيد حذف الملفات المكررة",
+            $"سيتم حذف {checkedItems.Count} ملف مكرر ({(_settings.DeletePersonalFilesToRecycleBin ? "إلى سلة المحذوفات" : "حذفاً نهائياً")}). هل تريد المتابعة؟",
+            "نعم، حذف المكررات المحددة"))
+            return;
+
+        int deleted = 0;
+        foreach (var item in checkedItems)
+        {
+            if (item.Tag is string path && _storageService.DeleteFileSafely(path, _settings.DeletePersonalFilesToRecycleBin))
+            {
+                item.Remove();
+                deleted++;
+            }
+        }
+
+        _logger.Append("يدوي", "حذف ملفات مكررة", true, $"تم حذف {deleted} ملف مكرر.");
+        _statusCallback($"تم حذف {deleted} ملف مكرر بنجاح.", false);
+    }
+
+    private async Task FindEmptyFoldersAsync()
+    {
+        var folder = _emptyFolderBox.Text.Trim();
+        if (!Directory.Exists(folder))
+        {
+            _statusCallback("المجلد المحدد غير موجود.", true);
+            return;
+        }
+
+        _statusCallback("جارٍ البحث عن المجلدات الفارغة...", false);
+        var folders = await _storageService.FindEmptyFoldersAsync(folder, _settings.ExcludedStorageFolders);
+
+        _emptyFoldersList.BeginUpdate();
+        _emptyFoldersList.Items.Clear();
+        foreach (var f in folders)
+        {
+            _emptyFoldersList.Items.Add(new ListViewItem(f) { Checked = true, Tag = f });
+        }
+        _emptyFoldersList.EndUpdate();
+
+        _statusCallback($"تم العثور على {folders.Count} مجلد فارغ.", false);
+    }
+
+    private void DeleteSelectedEmptyFolders()
+    {
+        var selected = _emptyFoldersList.CheckedItems.Cast<ListViewItem>()
+            .Select(i => i.Tag as string)
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Cast<string>()
+            .ToList();
+
+        if (selected.Count == 0)
+        {
+            _statusCallback("لم تحدد أي مجلدات فارغة.", true);
+            return;
+        }
+
+        int deleted = _storageService.DeleteEmptyFolders(selected);
+        foreach (var item in _emptyFoldersList.CheckedItems.Cast<ListViewItem>().ToList())
+        {
+            if (item.Tag is string p && !Directory.Exists(p))
+                item.Remove();
+        }
+
+        _logger.Append("يدوي", "تنظيف المجلدات الفارغة", true, $"تم حذف {deleted} مجلد فارغ.");
+        _statusCallback($"تم حذف {deleted} مجلد فارغ بنجاح.", false);
+    }
+
+    private async Task OptimizeSelectedDriveAsync()
+    {
+        if (_drivesList.SelectedItems.Count == 0 || _drivesList.SelectedItems[0].Tag is not DriveSummaryItem drive)
+        {
+            _statusCallback("يرجى اختيار قرص من القائمة أولاً.", true);
+            return;
+        }
+
+        _statusCallback($"جارٍ تحسين القرص {drive.Name} ({drive.MediaTypeAr})...", false);
+        var res = await _storageService.OptimizeDriveAsync(drive);
+        _logger.Append("يدوي", $"تحسين القرص {drive.Name}", res.Success, res.MessageAr);
+        _statusCallback(res.MessageAr, !res.Success);
+    }
+
+    private void PopulateExcludedFolders()
+    {
+        _excludedFoldersList.Items.Clear();
+        foreach (var f in _settings.ExcludedStorageFolders)
+            _excludedFoldersList.Items.Add(f);
+    }
+
+    private void AddExcludedFolder()
+    {
+        using var dlg = new FolderBrowserDialog { Description = "اختر مجلداً لاستثنائه من الفحص والتنظيف" };
+        if (dlg.ShowDialog(this) == DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
+        {
+            if (!_settings.ExcludedStorageFolders.Contains(dlg.SelectedPath, StringComparer.OrdinalIgnoreCase))
+            {
+                _settings.ExcludedStorageFolders.Add(dlg.SelectedPath);
+                _settingsStore.Save(_settings);
+                PopulateExcludedFolders();
+                _statusCallback($"تمت إضافة ({dlg.SelectedPath}) إلى قائمة الاستثناءات.", false);
+            }
+        }
+    }
+
+    private void RemoveSelectedExcludedFolder()
+    {
+        if (_excludedFoldersList.SelectedItem is not string folder)
+        {
+            _statusCallback("اختر مجلداً من قائمة الاستثناءات لإزالته.", true);
+            return;
+        }
+
+        _settings.ExcludedStorageFolders.Remove(folder);
+        _settingsStore.Save(_settings);
+        PopulateExcludedFolders();
+        _statusCallback($"تمت إزالة ({folder}) من قائمة الاستثناءات.", false);
+    }
+
+    private void BrowseFolderInto(TextBox target)
+    {
+        using var dlg = new FolderBrowserDialog { InitialDirectory = target.Text };
+        if (dlg.ShowDialog(this) == DialogResult.OK)
+        {
+            target.Text = dlg.SelectedPath;
+        }
+    }
+}

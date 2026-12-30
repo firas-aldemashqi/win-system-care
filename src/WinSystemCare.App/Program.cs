@@ -1,0 +1,61 @@
+using System.Globalization;
+using WinSystemCare.Core.Services;
+
+namespace WinSystemCare.App;
+
+internal static class Program
+{
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        var arabicCulture = new CultureInfo("ar-SA");
+        CultureInfo.DefaultThreadCurrentCulture = arabicCulture;
+        CultureInfo.DefaultThreadCurrentUICulture = arabicCulture;
+
+        var settingsStore = new SettingsStore();
+        var settings = settingsStore.Load();
+        var logger = new ExecutionLogger();
+        var storageService = new StorageService();
+        var ramService = new RamService();
+        var restorePointService = new RestorePointService();
+        var bloatwareService = new BloatwareService(restorePointService);
+        var schedulerService = new SchedulerService(settingsStore, logger, storageService, ramService);
+
+        // وضع التنفيذ الصامت بالخلفية عند الاستدعاء من Windows Task Scheduler
+        int runTaskIdx = Array.FindIndex(args, a => a.Equals("--run-task", StringComparison.OrdinalIgnoreCase));
+        if (runTaskIdx >= 0 && runTaskIdx + 1 < args.Length)
+        {
+            var ruleId = args[runTaskIdx + 1];
+            var rule = settings.ScheduledRules.FirstOrDefault(r => r.Id.Equals(ruleId, StringComparison.OrdinalIgnoreCase));
+            if (rule == null)
+            {
+                logger.Append("المجدول التلقائي", "تشغيل مهمة مجدولة", false, $"لم يتم العثور على المهمة ذات المعرّف ({ruleId}).");
+                return 1;
+            }
+
+            if (!rule.IsEnabled)
+            {
+                logger.Append("المجدول التلقائي", $"تخطي مهمة متوقفة: {rule.Name}", true, "المهمة معطلة حالياً.");
+                return 0;
+            }
+
+            var outcome = schedulerService.ExecuteRuleAsync(rule, settings, source: "مجدول ويندوز التلقائي").GetAwaiter().GetResult();
+            return outcome.Success ? 0 : 1;
+        }
+
+        bool startMinimized = args.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
+
+        ApplicationConfiguration.Initialize();
+        using var mainForm = new MainForm(
+            settingsStore,
+            settings,
+            logger,
+            storageService,
+            ramService,
+            bloatwareService,
+            schedulerService,
+            startMinimized);
+        Application.Run(mainForm);
+        return 0;
+    }
+}

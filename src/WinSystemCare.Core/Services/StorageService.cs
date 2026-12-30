@@ -1,0 +1,750 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using WinSystemCare.Core.Models;
+using WinSystemCare.Core.Native;
+
+namespace WinSystemCare.Core.Services;
+
+public sealed class StorageService
+{
+    public List<StorageCategoryItem> BuildDefaultCategories()
+    {
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        var windowsDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        if (string.IsNullOrWhiteSpace(windowsDir)) windowsDir = @"C:\Windows";
+        var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        if (string.IsNullOrWhiteSpace(programData)) programData = @"C:\ProgramData";
+
+        var list = new List<StorageCategoryItem>
+        {
+            new()
+            {
+                Id = StorageCategoryId.UserTemp,
+                GroupNameAr = "ملفات النظام المؤقتة",
+                DisplayNameAr = "ملفات المستخدم المؤقتة (%TEMP%)",
+                DescriptionAr = "ملفات مؤقتة تنشئها البرامج ويمكن حذفها بأمان.",
+                Safety = SafetyLevel.Safe,
+                SelectedByDefault = true,
+                TargetPaths = [Path.GetTempPath()]
+            },
+            new()
+            {
+                Id = StorageCategoryId.WindowsTemp,
+                GroupNameAr = "ملفات النظام المؤقتة",
+                DisplayNameAr = "ملفات ويندوز المؤقتة (Windows\\Temp)",
+                DescriptionAr = "ملفات مؤقتة مخزنة في مجلد النظام.",
+                Safety = SafetyLevel.Safe,
+                SelectedByDefault = true,
+                TargetPaths = [Path.Combine(windowsDir, "Temp")]
+            },
+            new()
+            {
+                Id = StorageCategoryId.WindowsErrorReports,
+                GroupNameAr = "ملفات النظام المؤقتة",
+                DisplayNameAr = "تقارير أخطاء ويندوز (WER)",
+                DescriptionAr = "سجلات تقارير الأعطال القديمة.",
+                Safety = SafetyLevel.Safe,
+                SelectedByDefault = true,
+                TargetPaths =
+                [
+                    Path.Combine(programData, "Microsoft", "Windows", "WER", "ReportArchive"),
+                    Path.Combine(programData, "Microsoft", "Windows", "WER", "ReportQueue"),
+                    Path.Combine(localAppData, "Microsoft", "Windows", "WER")
+                ]
+            },
+            new()
+            {
+                Id = StorageCategoryId.CrashDumps,
+                GroupNameAr = "ملفات النظام المؤقتة",
+                DisplayNameAr = "ملفات تفريغ الأعطال (Crash Dumps)",
+                DescriptionAr = "ملفات ضخمة تُحفظ عند تعطل البرامج أو النظام.",
+                Safety = SafetyLevel.Safe,
+                SelectedByDefault = true,
+                TargetPaths =
+                [
+                    Path.Combine(windowsDir, "Minidump"),
+                    Path.Combine(localAppData, "CrashDumps")
+                ]
+            },
+            new()
+            {
+                Id = StorageCategoryId.WindowsUpdateCache,
+                GroupNameAr = "تحديثات ومكونات ويندوز",
+                DisplayNameAr = "ذاكرة تخزين تحديثات ويندوز (SoftwareDistribution)",
+                DescriptionAr = "ملفات التحديثات المحمّلة سابقاً بعد تثبيتها.",
+                Safety = SafetyLevel.Safe,
+                SelectedByDefault = true,
+                TargetPaths = [Path.Combine(windowsDir, "SoftwareDistribution", "Download")]
+            },
+            new()
+            {
+                Id = StorageCategoryId.DeliveryOptimization,
+                GroupNameAr = "تحديثات ومكونات ويندوز",
+                DisplayNameAr = "ملفات تحسين التسليم (Delivery Optimization)",
+                DescriptionAr = "نسخ مؤقتة من تحديثات ويندوز والمتجر.",
+                Safety = SafetyLevel.Safe,
+                SelectedByDefault = true,
+                TargetPaths = [Path.Combine(windowsDir, "ServiceProfiles", "NetworkService", "AppData", "Local", "Microsoft", "Windows", "DeliveryOptimization", "Cache")]
+            },
+            new()
+            {
+                Id = StorageCategoryId.WinSxSComponentCleanup,
+                GroupNameAr = "تحديثات ومكونات ويندوز",
+                DisplayNameAr = "تنظيف مخزن مكونات ويندوز (WinSxS / DISM)",
+                DescriptionAr = "يزيل النسخ القديمة من مكونات التحديثات عبر أداة DISM الرسمية (قد يستغرق عدة دقائق).",
+                Safety = SafetyLevel.Caution,
+                CautionNoteAr = "تنظيف WinSxS آمن رسمياً لكنه قد يستغرق عدة دقائق ويمنع إلغاء تثبيت بعض التحديثات القديمة.",
+                SelectedByDefault = false,
+                IsCommandBased = true
+            },
+            new()
+            {
+                Id = StorageCategoryId.ThumbnailsCache,
+                GroupNameAr = "عناصر إضافية",
+                DisplayNameAr = "ذاكرة الصور المصغرة (Thumbnails)",
+                DescriptionAr = "يعيد ويندوز إنشاءها تلقائياً عند الحاجة.",
+                Safety = SafetyLevel.Safe,
+                SelectedByDefault = true,
+                TargetPaths = [Path.Combine(localAppData, "Microsoft", "Windows", "Explorer")]
+            },
+            new()
+            {
+                Id = StorageCategoryId.DirectXShaderCache,
+                GroupNameAr = "عناصر إضافية",
+                DisplayNameAr = "ذاكرة DirectX Shader Cache",
+                DescriptionAr = "ملفات رسوميات مؤقتة مخزنة بواسطة بطاقة الشاشة.",
+                Safety = SafetyLevel.Safe,
+                SelectedByDefault = false,
+                TargetPaths = [Path.Combine(localAppData, "D3DSCache")]
+            },
+            new()
+            {
+                Id = StorageCategoryId.RecycleBin,
+                GroupNameAr = "عناصر إضافية",
+                DisplayNameAr = "سلة المحذوفات (Recycle Bin)",
+                DescriptionAr = "تفريغ جميع الملفات الموجودة في سلة المحذوفات نهائياً.",
+                Safety = SafetyLevel.Caution,
+                CautionNoteAr = "سيتم حذف محتويات سلة المحذوفات نهائياً ولن تتمكن من استعادتها منها.",
+                SelectedByDefault = false,
+                IsCommandBased = true
+            },
+            new()
+            {
+                Id = StorageCategoryId.EdgeCache,
+                GroupNameAr = "المتصفحات (الكاش فقط)",
+                DisplayNameAr = "كاش متصفح Microsoft Edge",
+                DescriptionAr = "ملفات التخزين المؤقت فقط دون المساس بكلمات المرور أو المفضلة.",
+                Safety = SafetyLevel.Safe,
+                SelectedByDefault = true,
+                TargetPaths =
+                [
+                    Path.Combine(localAppData, "Microsoft", "Edge", "User Data", "Default", "Cache", "Cache_Data"),
+                    Path.Combine(localAppData, "Microsoft", "Edge", "User Data", "Default", "Code Cache")
+                ]
+            },
+            new()
+            {
+                Id = StorageCategoryId.ChromeCache,
+                GroupNameAr = "المتصفحات (الكاش فقط)",
+                DisplayNameAr = "كاش متصفح Google Chrome",
+                DescriptionAr = "ملفات التخزين المؤقت فقط دون المساس بكلمات المرور أو الجلسات.",
+                Safety = SafetyLevel.Safe,
+                SelectedByDefault = true,
+                TargetPaths =
+                [
+                    Path.Combine(localAppData, "Google", "Chrome", "User Data", "Default", "Cache", "Cache_Data"),
+                    Path.Combine(localAppData, "Google", "Chrome", "User Data", "Default", "Code Cache")
+                ]
+            },
+            new()
+            {
+                Id = StorageCategoryId.BraveCache,
+                GroupNameAr = "المتصفحات (الكاش فقط)",
+                DisplayNameAr = "كاش متصفح Brave",
+                DescriptionAr = "ملفات التخزين المؤقت فقط دون المساس ببياناتك.",
+                Safety = SafetyLevel.Safe,
+                SelectedByDefault = true,
+                TargetPaths =
+                [
+                    Path.Combine(localAppData, "BraveSoftware", "Brave-Browser", "User Data", "Default", "Cache", "Cache_Data"),
+                    Path.Combine(localAppData, "BraveSoftware", "Brave-Browser", "User Data", "Default", "Code Cache")
+                ]
+            },
+            new()
+            {
+                Id = StorageCategoryId.FirefoxCache,
+                GroupNameAr = "المتصفحات (الكاش فقط)",
+                DisplayNameAr = "كاش متصفح Mozilla Firefox",
+                DescriptionAr = "ملفات الكاش المؤقتة لملفات تعريف Firefox.",
+                Safety = SafetyLevel.Safe,
+                SelectedByDefault = true,
+                TargetPaths = GetFirefoxCachePaths(localAppData, appData)
+            }
+        };
+
+        foreach (var item in list)
+        {
+            item.IsSelected = item.SelectedByDefault;
+        }
+
+        return list;
+    }
+
+    private static List<string> GetFirefoxCachePaths(string localAppData, string appData)
+    {
+        var paths = new List<string>();
+        var profilesRoot = Path.Combine(localAppData, "Mozilla", "Firefox", "Profiles");
+        if (Directory.Exists(profilesRoot))
+        {
+            try
+            {
+                foreach (var profileDir in Directory.GetDirectories(profilesRoot))
+                {
+                    paths.Add(Path.Combine(profileDir, "cache2"));
+                }
+            }
+            catch { }
+        }
+        return paths;
+    }
+
+    public Task<StorageScanSummary> ScanCategoriesAsync(
+        List<StorageCategoryItem> categories,
+        IEnumerable<string>? excludedFolders = null,
+        IProgress<string>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.Run(() =>
+        {
+            var exclusions = NormalizeExclusions(excludedFolders);
+            foreach (var category in categories)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                progress?.Report($"جارٍ فحص: {category.DisplayNameAr}");
+                category.ScannedBytes = 0;
+                category.ScannedFilesCount = 0;
+
+                if (category.IsCommandBased)
+                    continue;
+
+                foreach (var targetPath in category.TargetPaths)
+                {
+                    if (!Directory.Exists(targetPath) || IsExcluded(targetPath, exclusions))
+                        continue;
+
+                    var filterPattern = category.Id == StorageCategoryId.ThumbnailsCache ? "thumbcache_*.db" : "*";
+                    foreach (var file in EnumerateFilesSafe(targetPath, filterPattern, exclusions, cancellationToken))
+                    {
+                        try
+                        {
+                            var info = new FileInfo(file);
+                            category.ScannedBytes += info.Length;
+                            category.ScannedFilesCount++;
+                        }
+                        catch { }
+                    }
+                }
+            }
+
+            return new StorageScanSummary { Categories = categories };
+        }, cancellationToken);
+    }
+
+    public async Task<StorageCleanResult> CleanCategoriesAsync(
+        IEnumerable<StorageCategoryItem> selectedCategories,
+        IEnumerable<string>? excludedFolders = null,
+        IProgress<string>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        var result = new StorageCleanResult();
+        var exclusions = NormalizeExclusions(excludedFolders);
+
+        foreach (var category in selectedCategories.Where(c => c.IsSelected))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            progress?.Report($"جارٍ تنظيف: {category.DisplayNameAr}");
+
+            if (category.Id == StorageCategoryId.RecycleBin)
+            {
+                if (OperatingSystem.IsWindows())
+                {
+                    if (WindowsNative.EmptyRecycleBin())
+                    {
+                        result.ExecutedCategories.Add(category.DisplayNameAr);
+                    }
+                    else
+                    {
+                        result.Warnings.Add("تعذر تفريغ بعض عناصر سلة المحذوفات.");
+                    }
+                }
+                continue;
+            }
+
+            if (category.Id == StorageCategoryId.WinSxSComponentCleanup)
+            {
+                if (OperatingSystem.IsWindows())
+                {
+                    var cmd = await ProcessRunner.RunAsync(
+                        "dism.exe",
+                        "/Online /Cleanup-Image /StartComponentCleanup",
+                        cancellationToken,
+                        timeoutMs: 600_000);
+                    if (cmd.Success)
+                        result.ExecutedCategories.Add(category.DisplayNameAr);
+                    else
+                        result.Warnings.Add($"انتهى تنظيف WinSxS برمز خروج {cmd.ExitCode}.");
+                }
+                continue;
+            }
+
+            await Task.Run(() =>
+            {
+                var filterPattern = category.Id == StorageCategoryId.ThumbnailsCache ? "thumbcache_*.db" : "*";
+                foreach (var targetPath in category.TargetPaths)
+                {
+                    if (!Directory.Exists(targetPath) || IsExcluded(targetPath, exclusions))
+                        continue;
+
+                    foreach (var file in EnumerateFilesSafe(targetPath, filterPattern, exclusions, cancellationToken))
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        try
+                        {
+                            var fi = new FileInfo(file);
+                            long size = fi.Length;
+                            fi.IsReadOnly = false;
+                            fi.Delete();
+                            result.FreedBytes += size;
+                            result.DeletedFilesCount++;
+                        }
+                        catch
+                        {
+                            result.SkippedFilesCount++;
+                        }
+                    }
+
+                    if (category.Id != StorageCategoryId.ThumbnailsCache)
+                    {
+                        TryRemoveEmptySubdirectories(targetPath, exclusions);
+                    }
+                }
+
+                result.ExecutedCategories.Add(category.DisplayNameAr);
+            }, cancellationToken);
+        }
+
+        return result;
+    }
+
+    public Task<List<LargeFileItem>> FindLargeFilesAsync(
+        string rootFolder,
+        long minSizeBytes,
+        IEnumerable<string>? excludedFolders = null,
+        int maxResults = 300,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.Run(() =>
+        {
+            var exclusions = NormalizeExclusions(excludedFolders);
+            var items = new List<LargeFileItem>();
+
+            if (!Directory.Exists(rootFolder))
+                return items;
+
+            foreach (var file in EnumerateFilesSafe(rootFolder, "*", exclusions, cancellationToken))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    var fi = new FileInfo(file);
+                    if (fi.Length >= minSizeBytes)
+                    {
+                        items.Add(new LargeFileItem
+                        {
+                            FullPath = fi.FullName,
+                            FileName = fi.Name,
+                            SizeBytes = fi.Length,
+                            LastModified = fi.LastWriteTime
+                        });
+                    }
+                }
+                catch { }
+            }
+
+            return items
+                .OrderByDescending(i => i.SizeBytes)
+                .Take(maxResults)
+                .ToList();
+        }, cancellationToken);
+    }
+
+    public Task<List<DuplicateFileGroup>> FindDuplicateFilesAsync(
+        string rootFolder,
+        long minSizeBytes = 1024,
+        IEnumerable<string>? excludedFolders = null,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.Run(() =>
+        {
+            var exclusions = NormalizeExclusions(excludedFolders);
+            if (!Directory.Exists(rootFolder))
+                return new List<DuplicateFileGroup>();
+
+            // المرحلة 1: تجميع حسب الحجم الدقيق أولاً لتسريع الفحص
+            var bySize = new Dictionary<long, List<string>>();
+            foreach (var file in EnumerateFilesSafe(rootFolder, "*", exclusions, cancellationToken))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    var fi = new FileInfo(file);
+                    if (fi.Length < minSizeBytes)
+                        continue;
+
+                    if (!bySize.TryGetValue(fi.Length, out var paths))
+                    {
+                        paths = [];
+                        bySize[fi.Length] = paths;
+                    }
+                    paths.Add(fi.FullName);
+                }
+                catch { }
+            }
+
+            // المرحلة 2: حساب بصمة SHA-256 فقط للملفات المتساوية في الحجم
+            var groups = new List<DuplicateFileGroup>();
+            foreach (var kvp in bySize.Where(k => k.Value.Count > 1))
+            {
+                var byHash = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+                foreach (var path in kvp.Value)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    try
+                    {
+                        var hash = ComputeSha256(path);
+                        if (!byHash.TryGetValue(hash, out var list))
+                        {
+                            list = [];
+                            byHash[hash] = list;
+                        }
+                        list.Add(path);
+                    }
+                    catch { }
+                }
+
+                foreach (var h in byHash.Where(x => x.Value.Count > 1))
+                {
+                    groups.Add(new DuplicateFileGroup
+                    {
+                        HashSha256 = h.Key,
+                        FileSizeBytes = kvp.Key,
+                        FilePaths = h.Value
+                    });
+                }
+            }
+
+            return groups.OrderByDescending(g => g.ReclaimableBytes).ToList();
+        }, cancellationToken);
+    }
+
+    public Task<List<string>> FindEmptyFoldersAsync(
+        string rootFolder,
+        IEnumerable<string>? excludedFolders = null,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.Run(() =>
+        {
+            var exclusions = NormalizeExclusions(excludedFolders);
+            var emptyFolders = new List<string>();
+            if (!Directory.Exists(rootFolder))
+                return emptyFolders;
+
+            ScanEmptyFoldersRecursive(rootFolder, rootFolder, exclusions, emptyFolders, cancellationToken);
+            return emptyFolders;
+        }, cancellationToken);
+    }
+
+    private static bool ScanEmptyFoldersRecursive(
+        string current,
+        string root,
+        List<string> exclusions,
+        List<string> emptyFolders,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (IsExcluded(current, exclusions))
+            return false;
+
+        try
+        {
+            bool hasFiles = Directory.EnumerateFiles(current).Any();
+            bool allSubdirsEmpty = true;
+            foreach (var sub in Directory.EnumerateDirectories(current))
+            {
+                if (!ScanEmptyFoldersRecursive(sub, root, exclusions, emptyFolders, cancellationToken))
+                {
+                    allSubdirsEmpty = false;
+                }
+            }
+
+            bool isCurrentEmpty = !hasFiles && allSubdirsEmpty;
+            if (isCurrentEmpty && !PathEquals(current, root))
+            {
+                emptyFolders.Add(current);
+            }
+
+            return isCurrentEmpty;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public int DeleteEmptyFolders(IEnumerable<string> folders)
+    {
+        int deleted = 0;
+        // الحذف من المسارات الأعمق إلى الأعلى
+        foreach (var folder in folders.OrderByDescending(f => f.Length))
+        {
+            try
+            {
+                if (Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any())
+                {
+                    Directory.Delete(folder, recursive: false);
+                    deleted++;
+                }
+            }
+            catch { }
+        }
+        return deleted;
+    }
+
+    public bool DeleteFileSafely(string filePath, bool sendToRecycleBin)
+    {
+        if (!File.Exists(filePath)) return false;
+
+        try
+        {
+            if (sendToRecycleBin && OperatingSystem.IsWindows())
+            {
+                return WindowsNative.SendToRecycleBin(filePath);
+            }
+
+            var fi = new FileInfo(filePath);
+            fi.IsReadOnly = false;
+            fi.Delete();
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public async Task<List<DriveSummaryItem>> GetDrivesSummaryAsync(CancellationToken cancellationToken = default)
+    {
+        var ssdLetters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (OperatingSystem.IsWindows())
+        {
+            try
+            {
+                const string script = """
+                    Get-Partition | Where-Object { $_.DriveLetter } | ForEach-Object {
+                        $disk = Get-PhysicalDisk | Where-Object { $_.DeviceId -eq $_.DiskNumber } | Select-Object -First 1
+                        if (-not $disk) {
+                            $dNum = $_.DiskNumber
+                            $disk = Get-PhysicalDisk | Where-Object { $_.DeviceId -eq "$dNum" } | Select-Object -First 1
+                        }
+                        [PSCustomObject]@{
+                            Letter = [string]$_.DriveLetter
+                            MediaType = if ($disk) { [string]$disk.MediaType } else { 'Unknown' }
+                        }
+                    } | ConvertTo-Json -Compress
+                    """;
+                var res = await ProcessRunner.RunPowerShellAsync(script, cancellationToken, timeoutMs: 15_000);
+                if (res.Success && !string.IsNullOrWhiteSpace(res.StandardOutput))
+                {
+                    var trimmed = res.StandardOutput.Trim();
+                    if (!trimmed.StartsWith('[')) trimmed = $"[{trimmed}]";
+                    using var doc = JsonDocument.Parse(trimmed);
+                    foreach (var el in doc.RootElement.EnumerateArray())
+                    {
+                        var letter = el.TryGetProperty("Letter", out var l) ? l.GetString() : null;
+                        var media = el.TryGetProperty("MediaType", out var m) ? m.GetString() : null;
+                        if (!string.IsNullOrWhiteSpace(letter) &&
+                            media != null &&
+                            media.Contains("SSD", StringComparison.OrdinalIgnoreCase))
+                        {
+                            ssdLetters.Add(letter.TrimEnd(':'));
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        var drives = new List<DriveSummaryItem>();
+        foreach (var d in DriveInfo.GetDrives())
+        {
+            try
+            {
+                if (!d.IsReady || d.DriveType != DriveType.Fixed)
+                    continue;
+
+                var letter = d.Name.TrimEnd('\\', ':');
+                bool isSsd = ssdLetters.Contains(letter);
+                drives.Add(new DriveSummaryItem
+                {
+                    Name = d.Name,
+                    VolumeLabel = string.IsNullOrWhiteSpace(d.VolumeLabel) ? "قرص محلي" : d.VolumeLabel,
+                    DriveFormat = d.DriveFormat,
+                    IsSsd = isSsd,
+                    MediaTypeAr = isSsd ? "قرص SSD (يدعم TRIM)" : "قرص صلب / قياسي",
+                    TotalBytes = d.TotalSize,
+                    FreeBytes = d.AvailableFreeSpace
+                });
+            }
+            catch { }
+        }
+
+        return drives;
+    }
+
+    public async Task<OperationOutcome> OptimizeDriveAsync(DriveSummaryItem drive, CancellationToken cancellationToken = default)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return new OperationOutcome { Success = false, MessageAr = "تحسين الأقراص متاح على نظام ويندوز فقط." };
+        }
+
+        var driveArg = drive.Name.TrimEnd('\\');
+        // على SSD نستخدم ReTrim (/L) فقط ولا نعمل Defrag ضار، وعلى HDD نستخدم /O
+        var flags = drive.IsSsd ? $"{driveArg} /L" : $"{driveArg} /O";
+        var actionLabel = drive.IsSsd ? "تحسين TRIM لقرص SSD" : "إلغاء تجزئة وتحسين القرص";
+
+        try
+        {
+            var res = await ProcessRunner.RunAsync("defrag.exe", flags, cancellationToken, timeoutMs: 300_000);
+            return res.Success
+                ? new OperationOutcome { Success = true, MessageAr = $"تم تنفيذ ({actionLabel}) على القرص {driveArg} بنجاح." }
+                : new OperationOutcome { Success = false, MessageAr = $"تعذر إكمال ({actionLabel}) على القرص {driveArg}.", TechnicalDetails = res.StandardError };
+        }
+        catch (Exception ex)
+        {
+            return new OperationOutcome { Success = false, MessageAr = $"حدث خطأ أثناء تحسين القرص {driveArg}.", TechnicalDetails = ex.Message };
+        }
+    }
+
+    private static string ComputeSha256(string filePath)
+    {
+        using var sha = SHA256.Create();
+        using var stream = File.OpenRead(filePath);
+        return Convert.ToHexString(sha.ComputeHash(stream));
+    }
+
+    private static IEnumerable<string> EnumerateFilesSafe(
+        string root,
+        string searchPattern,
+        List<string> exclusions,
+        CancellationToken cancellationToken)
+    {
+        var stack = new Stack<string>();
+        stack.Push(root);
+
+        while (stack.Count > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var dir = stack.Pop();
+
+            if (IsExcluded(dir, exclusions))
+                continue;
+
+            IEnumerable<string> files;
+            try
+            {
+                files = Directory.EnumerateFiles(dir, searchPattern);
+            }
+            catch
+            {
+                continue;
+            }
+
+            foreach (var file in files)
+            {
+                yield return file;
+            }
+
+            try
+            {
+                foreach (var sub in Directory.EnumerateDirectories(dir))
+                {
+                    if (!IsExcluded(sub, exclusions))
+                        stack.Push(sub);
+                }
+            }
+            catch { }
+        }
+    }
+
+    private static void TryRemoveEmptySubdirectories(string root, List<string> exclusions)
+    {
+        try
+        {
+            foreach (var dir in Directory.EnumerateDirectories(root))
+            {
+                if (IsExcluded(dir, exclusions)) continue;
+                TryRemoveEmptySubdirectories(dir, exclusions);
+                try
+                {
+                    if (!Directory.EnumerateFileSystemEntries(dir).Any())
+                        Directory.Delete(dir, false);
+                }
+                catch { }
+            }
+        }
+        catch { }
+    }
+
+    private static List<string> NormalizeExclusions(IEnumerable<string>? excludedFolders)
+    {
+        if (excludedFolders == null) return [];
+        return excludedFolders
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Select(p => Path.GetFullPath(p).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    private static bool IsExcluded(string path, List<string> exclusions)
+    {
+        if (exclusions.Count == 0) return false;
+        string normalized;
+        try
+        {
+            normalized = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+        catch
+        {
+            return false;
+        }
+
+        foreach (var ex in exclusions)
+        {
+            if (normalized.Equals(ex, StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (normalized.StartsWith(ex + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool PathEquals(string a, string b)
+    {
+        return Path.GetFullPath(a).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            .Equals(Path.GetFullPath(b).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                StringComparison.OrdinalIgnoreCase);
+    }
+}

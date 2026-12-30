@@ -1,0 +1,343 @@
+using System.Text.Json;
+using WinSystemCare.Core.Models;
+using WinSystemCare.Core.Safety;
+
+namespace WinSystemCare.Core.Services;
+
+public sealed class BloatwareService
+{
+    private readonly RestorePointService _restorePointService;
+
+    public BloatwareService(RestorePointService restorePointService)
+    {
+        _restorePointService = restorePointService;
+    }
+
+    public async Task<List<WindowsAppItem>> GetInstalledAppsAsync(bool includeProtected = false, CancellationToken cancellationToken = default)
+    {
+        var items = new List<WindowsAppItem>();
+        if (!OperatingSystem.IsWindows())
+            return items;
+
+        const string script = """
+            Get-AppxPackage | Where-Object { -not $_.IsFramework -and -not $_.NonRemovable } |
+            Select-Object Name, PackageFullName, Publisher, Version |
+            ConvertTo-Json -Compress
+            """;
+
+        var res = await ProcessRunner.RunPowerShellAsync(script, cancellationToken, timeoutMs: 60_000);
+        if (!res.Success || string.IsNullOrWhiteSpace(res.StandardOutput))
+            return items;
+
+        var json = res.StandardOutput.Trim();
+        if (!json.StartsWith('[')) json = $"[{json}]";
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            foreach (var el in doc.RootElement.EnumerateArray())
+            {
+                var name = el.TryGetProperty("Name", out var n) ? n.GetString() ?? string.Empty : string.Empty;
+                var fullName = el.TryGetProperty("PackageFullName", out var f) ? f.GetString() ?? string.Empty : string.Empty;
+                var publisher = el.TryGetProperty("Publisher", out var p) ? p.GetString() ?? string.Empty : string.Empty;
+                var version = el.TryGetProperty("Version", out var v) ? v.GetString() ?? string.Empty : string.Empty;
+
+                if (string.IsNullOrWhiteSpace(name))
+                    continue;
+
+                var decision = SafetyPolicy.EvaluateAppPackage(name, out var displayNameAr, out var descAr);
+                if (decision.Level == SafetyLevel.Protected && !includeProtected)
+                    continue;
+
+                items.Add(new WindowsAppItem
+                {
+                    PackageName = name,
+                    PackageFullName = fullName,
+                    DisplayNameAr = displayNameAr,
+                    DescriptionAr = descAr,
+                    Publisher = publisher,
+                    Version = version,
+                    Safety = decision.Level,
+                    SafetyReasonAr = decision.ReasonAr
+                });
+            }
+        }
+        catch { }
+
+        return items
+            .OrderBy(i => i.Safety)
+            .ThenBy(i => i.DisplayNameAr, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    public async Task<OperationOutcome> RemoveAppAsync(
+        WindowsAppItem app,
+        bool removeProvisionedForAllUsers,
+        bool confirmedCaution,
+        bool createRestorePoint,
+        CancellationToken cancellationToken = default)
+    {
+        var decision = SafetyPolicy.EvaluateAppPackage(app.PackageName, out _, out _);
+        if (!decision.CanExecute)
+        {
+            return new OperationOutcome
+            {
+                Success = false,
+                MessageAr = decision.WarningMessageAr
+            };
+        }
+
+        if (decision.RequiresConfirmation && !confirmedCaution)
+        {
+            return new OperationOutcome
+            {
+                Success = false,
+                MessageAr = $"يتطلب حذف ({app.DisplayNameAr}) تأكيداً صريحاً: {decision.WarningMessageAr}"
+            };
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            return new OperationOutcome { Success = false, MessageAr = "حذف تطبيقات ويندوز متاح على نظام ويندوز فقط." };
+        }
+
+        if (createRestorePoint)
+        {
+            await _restorePointService.CreateRestorePointAsync($"قبل حذف التطبيق {app.PackageName}", cancellationToken);
+        }
+
+        var safeFull = app.PackageFullName.Replace("'", "''");
+        var safeName = app.PackageName.Replace("'", "''");
+
+        var script = removeProvisionedForAllUsers
+            ? $"Get-AppxPackage -AllUsers -Name '{safeName}' | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue; " +
+              $"Get-AppxProvisionedPackage -Online | Where-Object {{ $_.DisplayName -eq '{safeName}' }} | Remove-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue"
+            : $"Remove-AppxPackage -Package '{safeFull}' -ErrorAction Stop";
+
+        var res = await ProcessRunner.RunPowerShellAsync(script, cancellationToken, timeoutMs: 120_000);
+        return res.Success
+            ? new OperationOutcome { Success = true, MessageAr = $"تمت إزالة التطبيق ({app.DisplayNameAr}) بنجاح." }
+            : new OperationOutcome { Success = false, MessageAr = $"تعذرت إزالة التطبيق ({app.DisplayNameAr}).", TechnicalDetails = res.StandardError };
+    }
+
+    public async Task<List<WindowsServiceItem>> GetWindowsServicesAsync(
+        bool onlyCuratedOptional = true,
+        bool includeProtected = false,
+        CancellationToken cancellationToken = default)
+    {
+        var items = new List<WindowsServiceItem>();
+        if (!OperatingSystem.IsWindows())
+            return items;
+
+        const string script = """
+            Get-CimInstance Win32_Service |
+            Select-Object Name, DisplayName, State, StartMode |
+            ConvertTo-Json -Compress
+            """;
+
+        var res = await ProcessRunner.RunPowerShellAsync(script, cancellationToken, timeoutMs: 45_000);
+        if (!res.Success || string.IsNullOrWhiteSpace(res.StandardOutput))
+            return items;
+
+        var json = res.StandardOutput.Trim();
+        if (!json.StartsWith('[')) json = $"[{json}]";
+
+        var curated = SafetyPolicy.GetKnownOptionalServiceNames();
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            foreach (var el in doc.RootElement.EnumerateArray())
+            {
+                var name = el.TryGetProperty("Name", out var n) ? n.GetString() ?? string.Empty : string.Empty;
+                var display = el.TryGetProperty("DisplayName", out var d) ? d.GetString() ?? name : name;
+                var state = el.TryGetProperty("State", out var s) ? s.GetString() ?? string.Empty : string.Empty;
+                var startMode = el.TryGetProperty("StartMode", out var m) ? m.GetString() ?? string.Empty : string.Empty;
+
+                if (string.IsNullOrWhiteSpace(name))
+                    continue;
+
+                var decision = SafetyPolicy.EvaluateWindowsService(name, out var descAr);
+
+                if (decision.Level == SafetyLevel.Protected && !includeProtected)
+                    continue;
+
+                if (onlyCuratedOptional && !curated.Contains(name, StringComparer.OrdinalIgnoreCase))
+                    continue;
+
+                items.Add(new WindowsServiceItem
+                {
+                    ServiceName = name,
+                    DisplayName = display,
+                    DescriptionAr = descAr,
+                    Status = TranslateServiceStateAr(state),
+                    StartType = TranslateStartModeAr(startMode),
+                    Safety = decision.Level,
+                    SafetyReasonAr = decision.ReasonAr
+                });
+            }
+        }
+        catch { }
+
+        return items
+            .OrderBy(i => i.Safety)
+            .ThenBy(i => i.ServiceName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    public async Task<OperationOutcome> SetServiceStartTypeAsync(
+        WindowsServiceItem service,
+        string targetStartType,
+        bool confirmedCaution,
+        AppSettings settings,
+        SettingsStore settingsStore,
+        bool createRestorePoint,
+        CancellationToken cancellationToken = default)
+    {
+        var decision = SafetyPolicy.EvaluateWindowsService(service.ServiceName, out _);
+        if (!decision.CanExecute)
+        {
+            return new OperationOutcome
+            {
+                Success = false,
+                MessageAr = decision.WarningMessageAr
+            };
+        }
+
+        if (decision.RequiresConfirmation && !confirmedCaution)
+        {
+            return new OperationOutcome
+            {
+                Success = false,
+                MessageAr = $"يتطلب تعديل الخدمة ({service.ServiceName}) تأكيداً صريحاً: {decision.WarningMessageAr}"
+            };
+        }
+
+        var scStartArg = targetStartType.ToLowerInvariant() switch
+        {
+            "disabled" => "disabled",
+            "manual" or "demand" => "demand",
+            "auto" or "automatic" => "auto",
+            _ => "demand"
+        };
+
+        // حفظ نسخة احتياطية للحالة الأصلية أول مرة فقط حتى نتمكن من الاستعادة الحقيقية
+        if (!settings.ServiceBackups.Any(b => b.ServiceName.Equals(service.ServiceName, StringComparison.OrdinalIgnoreCase)))
+        {
+            settings.ServiceBackups.Add(new ServiceBackupEntry
+            {
+                ServiceName = service.ServiceName,
+                OriginalStartType = service.StartType,
+                OriginalStatus = service.Status,
+                BackedUpAt = DateTime.Now
+            });
+            settingsStore.Save(settings);
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            return new OperationOutcome { Success = false, MessageAr = "تعديل خدمات ويندوز متاح على نظام ويندوز فقط." };
+        }
+
+        if (createRestorePoint)
+        {
+            await _restorePointService.CreateRestorePointAsync($"قبل تعديل الخدمة {service.ServiceName}", cancellationToken);
+        }
+
+        var cfgRes = await ProcessRunner.RunAsync("sc.exe", $"config \"{service.ServiceName}\" start= {scStartArg}", cancellationToken);
+        if (!cfgRes.Success)
+        {
+            return new OperationOutcome
+            {
+                Success = false,
+                MessageAr = $"تعذر تغيير نمط تشغيل الخدمة ({service.ServiceName}).",
+                TechnicalDetails = cfgRes.StandardError
+            };
+        }
+
+        if (scStartArg == "disabled")
+        {
+            await ProcessRunner.RunAsync("sc.exe", $"stop \"{service.ServiceName}\"", cancellationToken);
+        }
+
+        return new OperationOutcome
+        {
+            Success = true,
+            MessageAr = $"تم تحديث الخدمة ({service.ServiceName}) إلى ({TranslateStartModeAr(scStartArg)}) وحفظ نسخة احتياطية للاستعادة."
+        };
+    }
+
+    public async Task<OperationOutcome> RestoreServiceFromBackupAsync(
+        string serviceName,
+        AppSettings settings,
+        SettingsStore settingsStore,
+        CancellationToken cancellationToken = default)
+    {
+        var backup = settings.ServiceBackups.FirstOrDefault(b =>
+            b.ServiceName.Equals(serviceName, StringComparison.OrdinalIgnoreCase));
+
+        if (backup == null)
+        {
+            return new OperationOutcome
+            {
+                Success = false,
+                MessageAr = $"لا توجد نسخة احتياطية محفوظة للخدمة ({serviceName})."
+            };
+        }
+
+        var scStart = backup.OriginalStartType.Contains("تلقائي", StringComparison.OrdinalIgnoreCase) ||
+                      backup.OriginalStartType.Equals("Auto", StringComparison.OrdinalIgnoreCase)
+            ? "auto"
+            : backup.OriginalStartType.Contains("معط", StringComparison.OrdinalIgnoreCase) ||
+              backup.OriginalStartType.Equals("Disabled", StringComparison.OrdinalIgnoreCase)
+                ? "disabled"
+                : "demand";
+
+        if (!OperatingSystem.IsWindows())
+        {
+            return new OperationOutcome { Success = false, MessageAr = "استعادة الخدمات متاحة على ويندوز فقط." };
+        }
+
+        var res = await ProcessRunner.RunAsync("sc.exe", $"config \"{serviceName}\" start= {scStart}", cancellationToken);
+        if (!res.Success)
+        {
+            return new OperationOutcome
+            {
+                Success = false,
+                MessageAr = $"تعذرت استعادة الخدمة ({serviceName}).",
+                TechnicalDetails = res.StandardError
+            };
+        }
+
+        if (backup.OriginalStatus.Contains("تعمل", StringComparison.OrdinalIgnoreCase) ||
+            backup.OriginalStatus.Equals("Running", StringComparison.OrdinalIgnoreCase))
+        {
+            await ProcessRunner.RunAsync("sc.exe", $"start \"{serviceName}\"", cancellationToken);
+        }
+
+        settings.ServiceBackups.Remove(backup);
+        settingsStore.Save(settings);
+
+        return new OperationOutcome
+        {
+            Success = true,
+            MessageAr = $"تمت استعادة الخدمة ({serviceName}) إلى حالتها الأصلية ({backup.OriginalStartType}) بنجاح."
+        };
+    }
+
+    private static string TranslateServiceStateAr(string state) => state.ToLowerInvariant() switch
+    {
+        "running" => "تعمل",
+        "stopped" => "متوقفة",
+        "paused" => "موقوفة مؤقتاً",
+        _ => state
+    };
+
+    private static string TranslateStartModeAr(string mode) => mode.ToLowerInvariant() switch
+    {
+        "auto" or "automatic" => "تلقائي",
+        "manual" or "demand" => "يدوي",
+        "disabled" => "معطّلة",
+        _ => mode
+    };
+}
