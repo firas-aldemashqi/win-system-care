@@ -19,7 +19,8 @@ public enum ScheduledActionFlags
     EmptyRecycleBin = 1 << 3,
     OptimizeRamLight = 1 << 4,
     OptimizeRamDeep = 1 << 5,
-    OptimizeDrives = 1 << 6
+    OptimizeDrives = 1 << 6,
+    FlushDns = 1 << 7
 }
 
 public sealed class ScheduledTaskRule
@@ -63,6 +64,7 @@ public sealed class ScheduledTaskRule
         if (Actions.HasFlag(ScheduledActionFlags.OptimizeRamLight)) list.Add("تحسين الرام السريع");
         if (Actions.HasFlag(ScheduledActionFlags.OptimizeRamDeep)) list.Add("تحسين الرام العميق");
         if (Actions.HasFlag(ScheduledActionFlags.OptimizeDrives)) list.Add("تحسين الأقراص");
+        if (Actions.HasFlag(ScheduledActionFlags.FlushDns)) list.Add("تنظيف ذاكرة DNS");
         return list.Count == 0 ? "لم يتم اختيار مهام" : string.Join(" + ", list);
     }
 

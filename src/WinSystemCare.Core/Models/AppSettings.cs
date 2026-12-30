@@ -13,6 +13,9 @@ public sealed class AppSettings
     public int AutoRamCooldownMinutes { get; set; } = 15;
     public bool AutoRamNotifyViaScreenReader { get; set; } = false;
 
+    // الاختصار العالمي لتنظيف الرام من أي مكان (Ctrl+Alt+M)
+    public bool GlobalRamHotkeyEnabled { get; set; } = true;
+
     // قوائم الاستثناءات المخصصة للمستخدم
     public List<string> ExcludedStorageFolders { get; set; } = [];
     public List<string> ExcludedRamProcesses { get; set; } = [];
@@ -20,6 +23,7 @@ public sealed class AppSettings
     // المهام المجدولة
     public List<ScheduledTaskRule> ScheduledRules { get; set; } = [];
 
-    // النسخ الاحتياطي لحالات الخدمات الأصلية
+    // النسخ الاحتياطي لحالات الخدمات الأصلية وبرامج بدء التشغيل المعطلة
     public List<ServiceBackupEntry> ServiceBackups { get; set; } = [];
+    public List<DisabledStartupBackup> DisabledStartupBackups { get; set; } = [];
 }

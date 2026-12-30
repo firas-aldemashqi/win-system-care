@@ -100,6 +100,17 @@ public sealed class StorageService
             },
             new()
             {
+                Id = StorageCategoryId.WindowsOldUpgrade,
+                GroupNameAr = "تحديثات ومكونات ويندوز",
+                DisplayNameAr = "مجلد الترقية القديم (Windows.old)",
+                DescriptionAr = "نسخة ويندوز السابقة بعد الترقية الكبرى (قد تستهلك 15 إلى 25 جيجابايت).",
+                Safety = SafetyLevel.Caution,
+                CautionNoteAr = "حذف مجلد Windows.old يمنع التراجع إلى إصدار ويندوز السابق؛ تأكد أن نظامك الحالي مستقر تماماً.",
+                SelectedByDefault = false,
+                TargetPaths = [Path.Combine(Path.GetPathRoot(windowsDir) ?? @"C:\", "Windows.old")]
+            },
+            new()
+            {
                 Id = StorageCategoryId.ThumbnailsCache,
                 GroupNameAr = "عناصر إضافية",
                 DisplayNameAr = "ذاكرة الصور المصغرة (Thumbnails)",
@@ -746,5 +757,91 @@ public sealed class StorageService
         return Path.GetFullPath(a).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
             .Equals(Path.GetFullPath(b).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
                 StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// محلل حجم المجلدات: يحسب حجم كل مجلد فرعي مباشر والملفات المباشرة داخل المسار المحدد ويرتبها من الأكبر للأصغر.
+    /// </summary>
+    public Task<List<FolderSizeItem>> AnalyzeFolderSizesAsync(
+        string rootFolder,
+        IEnumerable<string>? excludedFolders = null,
+        IProgress<string>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.Run(() =>
+        {
+            var items = new List<FolderSizeItem>();
+            if (!Directory.Exists(rootFolder))
+                return items;
+
+            var exclusions = NormalizeExclusions(excludedFolders);
+
+            // 1. المجلدات الفرعية المباشرة
+            IEnumerable<string> subDirs = [];
+            try { subDirs = Directory.EnumerateDirectories(rootFolder).ToList(); } catch { }
+
+            foreach (var subDir in subDirs)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (IsExcluded(subDir, exclusions))
+                    continue;
+
+                var dirName = Path.GetFileName(subDir);
+                progress?.Report($"جارٍ حساب حجم المجلد: {dirName}");
+
+                long dirBytes = 0;
+                int fileCount = 0;
+                foreach (var file in EnumerateFilesSafe(subDir, "*", exclusions, cancellationToken))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    try
+                    {
+                        dirBytes += new FileInfo(file).Length;
+                        fileCount++;
+                    }
+                    catch { }
+                }
+
+                items.Add(new FolderSizeItem
+                {
+                    Name = dirName,
+                    FullPath = subDir,
+                    IsDirectory = true,
+                    SizeBytes = dirBytes,
+                    FileCount = fileCount
+                });
+            }
+
+            // 2. الملفات الموجودة مباشرة داخل المجلد الجذري
+            try
+            {
+                foreach (var file in Directory.EnumerateFiles(rootFolder))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    try
+                    {
+                        var fi = new FileInfo(file);
+                        items.Add(new FolderSizeItem
+                        {
+                            Name = fi.Name,
+                            FullPath = fi.FullName,
+                            IsDirectory = false,
+                            SizeBytes = fi.Length,
+                            FileCount = 1
+                        });
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+
+            long total = items.Sum(i => i.SizeBytes);
+            foreach (var item in items)
+            {
+                item.PercentOfParent = total > 0 ? Math.Round((double)item.SizeBytes / total * 100.0, 1) : 0;
+            }
+
+            return items.OrderByDescending(i => i.SizeBytes).ToList();
+        }, cancellationToken);
     }
 }

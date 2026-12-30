@@ -15,7 +15,8 @@ public enum StorageCategoryId
     ChromeCache,
     FirefoxCache,
     BraveCache,
-    WinSxSComponentCleanup
+    WinSxSComponentCleanup,
+    WindowsOldUpgrade
 }
 
 public sealed class StorageCategoryItem

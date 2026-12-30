@@ -27,7 +27,8 @@ public sealed class TaskRuleDialog : Form
         (ScheduledActionFlags.EmptyRecycleBin, "تفريغ سلة المحذوفات نهائياً"),
         (ScheduledActionFlags.OptimizeRamLight, "تحسين الرام السريع والآمن (Working Sets + Standby منخفض الأولوية)"),
         (ScheduledActionFlags.OptimizeRamDeep, "تحسين الرام العميق (Standby الكامل + كاش النظام)"),
-        (ScheduledActionFlags.OptimizeDrives, "تحسين الأقراص الذكي (TRIM لـ SSD / Defrag لـ HDD)")
+        (ScheduledActionFlags.OptimizeDrives, "تحسين الأقراص الذكي (TRIM لـ SSD / Defrag لـ HDD)"),
+        (ScheduledActionFlags.FlushDns, "تنظيف ذاكرة التخزين المؤقت للشبكة (Flush DNS)")
     ];
 
     private readonly TextBox _nameBox;

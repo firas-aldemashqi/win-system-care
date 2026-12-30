@@ -1,18 +1,26 @@
 using WinSystemCare.App.Accessibility;
 using WinSystemCare.App.Controls;
 using WinSystemCare.Core.Models;
+using WinSystemCare.Core.Native;
 using WinSystemCare.Core.Services;
 
 namespace WinSystemCare.App;
 
 public sealed class MainForm : Form
 {
+    private const int GlobalRamHotkeyId = 9001;
+
     private readonly SettingsStore _settingsStore;
     private readonly AppSettings _settings;
     private readonly ExecutionLogger _logger;
     private readonly StorageService _storageService;
     private readonly RamService _ramService;
     private readonly BloatwareService _bloatwareService;
+    private readonly Win32AppsService _win32AppsService;
+    private readonly StartupService _startupService;
+    private readonly SystemMaintenanceService _maintenanceService;
+    private readonly HardwareHealthService _healthService;
+    private readonly RestorePointService _restorePointService;
     private readonly SchedulerService _schedulerService;
 
     private readonly ListBox _navList;
@@ -26,12 +34,14 @@ public sealed class MainForm : Form
     private readonly StoragePanel _storagePanel;
     private readonly RamPanel _ramPanel;
     private readonly BloatwarePanel _bloatwarePanel;
+    private readonly SystemHealthPanel _systemHealthPanel;
     private readonly SettingsSchedulerPanel _settingsPanel;
     private readonly UserControl[] _sections;
 
     private DateTime _lastAutoRamRunUtc = DateTime.MinValue;
     private bool _allowRealClose;
     private bool _bloatwareLoadedOnce;
+    private bool _hotkeyRegistered;
     private int _activeSectionIndex = -1;
 
     public MainForm(
@@ -41,6 +51,11 @@ public sealed class MainForm : Form
         StorageService storageService,
         RamService ramService,
         BloatwareService bloatwareService,
+        Win32AppsService win32AppsService,
+        StartupService startupService,
+        SystemMaintenanceService maintenanceService,
+        HardwareHealthService healthService,
+        RestorePointService restorePointService,
         SchedulerService schedulerService,
         bool startMinimized = false)
     {
@@ -50,32 +65,44 @@ public sealed class MainForm : Form
         _storageService = storageService;
         _ramService = ramService;
         _bloatwareService = bloatwareService;
+        _win32AppsService = win32AppsService;
+        _startupService = startupService;
+        _maintenanceService = maintenanceService;
+        _healthService = healthService;
+        _restorePointService = restorePointService;
         _schedulerService = schedulerService;
 
         NvdaHelper.ApplyRtlDefaults(this);
-        Text = "أداة صيانة النظام — متوافقة مع قارئ الشاشة NVDA";
+        Text = "أداة صيانة النظام";
         AccessibleName = "أداة صيانة النظام";
-        Width = 1140;
-        Height = 720;
-        MinimumSize = new Size(920, 600);
+        Width = 1160;
+        Height = 740;
+        MinimumSize = new Size(940, 620);
         StartPosition = FormStartPosition.CenterScreen;
         KeyPreview = true;
 
-        // بناء الأقسام الخمسة
-        _dashboardPanel = new DashboardPanel(_ramService, _storageService, _settings, SetStatusAndAnnounce, SwitchSection);
+        // بناء الأقسام الستة الرئيسية
+        _dashboardPanel = new DashboardPanel(_ramService, _storageService, _maintenanceService, _logger, _settings, SetStatusAndAnnounce);
         _storagePanel = new StoragePanel(_storageService, _settings, _settingsStore, _logger, SetStatusAndAnnounce);
         _ramPanel = new RamPanel(_ramService, _settings, _settingsStore, _logger, SetStatusAndAnnounce);
-        _bloatwarePanel = new BloatwarePanel(_bloatwareService, _settings, _settingsStore, _logger, SetStatusAndAnnounce);
-        _settingsPanel = new SettingsSchedulerPanel(_settings, _settingsStore, _schedulerService, _logger, SetStatusAndAnnounce);
+        _bloatwarePanel = new BloatwarePanel(_bloatwareService, _win32AppsService, _startupService, _settings, _settingsStore, _logger, SetStatusAndAnnounce);
+        _systemHealthPanel = new SystemHealthPanel(_maintenanceService, _healthService, _restorePointService, _logger, SetStatusAndAnnounce);
+        _settingsPanel = new SettingsSchedulerPanel(
+            _settings,
+            _settingsStore,
+            _schedulerService,
+            _logger,
+            SetStatusAndAnnounce,
+            onGlobalHotkeyChanged: ConfigureGlobalRamHotkey,
+            onSettingsReplaced: updated => { _ = _dashboardPanel.RefreshSummaryAsync(announce: false); });
 
-        _sections = [_dashboardPanel, _storagePanel, _ramPanel, _bloatwarePanel, _settingsPanel];
+        _sections = [_dashboardPanel, _storagePanel, _ramPanel, _bloatwarePanel, _systemHealthPanel, _settingsPanel];
 
-        // القائمة الجانبية: عند تفعيل RightToLeftLayout=true في WinForms يُعكس الإحداثي الأفقي،
-        // لذلك DockStyle.Left يضع القائمة فعلياً على يمين الشاشة.
+        // القائمة الجانبية على يمين الشاشة فعلياً (DockStyle.Left يُعكس إلى اليمين مع RightToLeftLayout=true)
         var navPanel = new Panel
         {
             Dock = DockStyle.Left,
-            Width = 235,
+            Width = 230,
             Padding = new Padding(8),
             TabIndex = 0,
             AccessibleName = "قائمة التنقل الرئيسية"
@@ -83,29 +110,30 @@ public sealed class MainForm : Form
 
         var navLabel = new Label
         {
-            Text = "الأقسام (Alt+1 إلى Alt+5)",
+            Text = "الأقسام الرئيسية",
             Dock = DockStyle.Top,
             Height = 28,
             Font = new Font(NvdaHelper.DefaultUiFont, FontStyle.Bold)
         };
 
+        // أسماء الأقسام فقط بدون أي أرقام منطوقة في NVDA؛ والاختصارات Alt+1 إلى Alt+6 مبرمجة داخلياً
         _navList = new ListBox
         {
             Dock = DockStyle.Fill,
             IntegralHeight = false,
             ItemHeight = 36,
-            AccessibleName = "قائمة أقسام أداة صيانة النظام",
-            AccessibleDescription = "تصفح الأقسام بالأسهم، واضغط Enter أو مسافة لفتح القسم المحدد، أو استخدم Alt+1 حتى Alt+5"
+            AccessibleName = "الأقسام الرئيسية",
+            AccessibleDescription = "تصفح الأقسام بالأسهم، واضغط Enter أو مسافة لفتح القسم المحدد"
         };
         _navList.Items.AddRange(
         [
-            "1. لوحة المعلومات (Alt+1)",
-            "2. تنظيم وتحسين التخزين (Alt+2)",
-            "3. إدارة وتحسين الرام (Alt+3)",
-            "4. تطبيقات وخدمات ويندوز (Alt+4)",
-            "5. الإعدادات والمجدول (Alt+5)"
+            "لوحة المعلومات",
+            "تنظيم وتحسين التخزين",
+            "إدارة وتحسين الرام",
+            "البرامج والخدمات وبدء التشغيل",
+            "صيانة النظام وصحة الجهاز",
+            "الإعدادات والمجدول التلقائي"
         ]);
-        // لا ينتقل التطبيق عند التحرك بالأسهم داخل القائمة؛ ينتقل فقط عند Enter أو مسافة أو النقر بالفأرة
         _navList.KeyDown += (_, e) =>
         {
             if ((e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) && _navList.SelectedIndex >= 0)
@@ -127,10 +155,10 @@ public sealed class MainForm : Form
 
         var shortcutsHint = new Label
         {
-            Text = "اختصارات NVDA:\nEnter / مسافة: فتح القسم\nF6: تبديل القائمة والمحتوى\nCtrl+Shift+R: حالة الرام\nCtrl+Shift+S: حالة الأقراص",
+            Text = "اختصارات سريعة:\nEnter / مسافة: فتح القسم\nF6: تبديل القائمة والمحتوى\nAlt+1..6: فتح قسم مباشر\nCtrl+Shift+R: حالة الرام\nCtrl+Alt+M: تنظيف الرام عالمياً",
             Dock = DockStyle.Bottom,
-            Height = 96,
-            AccessibleName = "اختصارات لوحة المفاتيح"
+            Height = 112,
+            AccessibleName = "دليل الاختصارات"
         };
 
         navPanel.Controls.Add(_navList);
@@ -142,10 +170,9 @@ public sealed class MainForm : Form
             Dock = DockStyle.Fill,
             Padding = new Padding(4),
             TabIndex = 1,
-            AccessibleName = "منطقة محتوى القسم النشط"
+            AccessibleName = "محتوى القسم النشط"
         };
 
-        // شريط الحالة السفلي
         var statusStrip = new StatusStrip
         {
             RightToLeft = RightToLeft.Yes,
@@ -165,7 +192,7 @@ public sealed class MainForm : Form
         // علبة النظام (System Tray)
         var trayMenu = new ContextMenuStrip { RightToLeft = RightToLeft.Yes };
         trayMenu.Items.Add("فتح أداة صيانة النظام", null, (_, _) => RestoreFromTray());
-        trayMenu.Items.Add("تحسين الرام السريع الآن", null, async (_, _) => await RunQuickTrayRamOptimizeAsync());
+        trayMenu.Items.Add("تحسين الرام السريع الآن (Ctrl+Alt+M)", null, async (_, _) => await RunQuickTrayRamOptimizeAsync(announceViaNvda: true));
         trayMenu.Items.Add(new ToolStripSeparator());
         trayMenu.Items.Add("خروج نهائي", null, (_, _) =>
         {
@@ -182,7 +209,7 @@ public sealed class MainForm : Form
         };
         _trayIcon.DoubleClick += (_, _) => RestoreFromTray();
 
-        // مؤقت تحديث صامت لأرقام الرام (لا يصدر أي صوت في NVDA!)
+        // مؤقت تحديث صامت لأرقام الرام (لا يصدر أي صوت في NVDA)
         _silentRefreshTimer = new System.Windows.Forms.Timer { Interval = 5000 };
         _silentRefreshTimer.Tick += (_, _) =>
         {
@@ -195,6 +222,8 @@ public sealed class MainForm : Form
         _autoRamMonitorTimer = new System.Windows.Forms.Timer { Interval = 60_000 };
         _autoRamMonitorTimer.Tick += async (_, _) => await CheckAutoRamThresholdAsync();
         _autoRamMonitorTimer.Start();
+
+        HandleCreated += (_, _) => ConfigureGlobalRamHotkey(_settings.GlobalRamHotkeyEnabled);
 
         Load += async (_, _) =>
         {
@@ -217,17 +246,50 @@ public sealed class MainForm : Form
                 e.Cancel = true;
                 Hide();
                 _trayIcon.ShowBalloonTip(2500, "أداة صيانة النظام",
-                    "ما زالت الأداة تعمل في علبة النظام لمتابعة المهام المجدولة. انقر بالزر الأيمن على الأيقونة للخروج النهائي.",
+                    "ما زالت الأداة تعمل في علبة النظام لمتابعة المجدول والاختصار العالمي Ctrl+Alt+M.",
                     ToolTipIcon.Info);
             }
             else
             {
+                ConfigureGlobalRamHotkey(false);
                 _silentRefreshTimer.Stop();
                 _autoRamMonitorTimer.Stop();
                 _trayIcon.Visible = false;
                 _trayIcon.Dispose();
             }
         };
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WindowsNative.WmHotKey && m.WParam.ToInt32() == GlobalRamHotkeyId)
+        {
+            _ = RunQuickTrayRamOptimizeAsync(announceViaNvda: true);
+            return;
+        }
+
+        base.WndProc(ref m);
+    }
+
+    private void ConfigureGlobalRamHotkey(bool enable)
+    {
+        if (!OperatingSystem.IsWindows() || !IsHandleCreated)
+            return;
+
+        if (_hotkeyRegistered)
+        {
+            WindowsNative.UnregisterHotKey(Handle, GlobalRamHotkeyId);
+            _hotkeyRegistered = false;
+        }
+
+        if (enable)
+        {
+            _hotkeyRegistered = WindowsNative.RegisterHotKey(
+                Handle,
+                GlobalRamHotkeyId,
+                WindowsNative.ModControl | WindowsNative.ModAlt | WindowsNative.ModNoRepeat,
+                (uint)Keys.M);
+        }
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -237,6 +299,7 @@ public sealed class MainForm : Form
         if (keyData == (Keys.Alt | Keys.D3)) { SwitchSection(2); return true; }
         if (keyData == (Keys.Alt | Keys.D4)) { SwitchSection(3); return true; }
         if (keyData == (Keys.Alt | Keys.D5)) { SwitchSection(4); return true; }
+        if (keyData == (Keys.Alt | Keys.D6)) { SwitchSection(5); return true; }
 
         if (keyData == Keys.F6)
         {
@@ -317,7 +380,7 @@ public sealed class MainForm : Form
             _bloatwareLoadedOnce = true;
             await _bloatwarePanel.RefreshAllAsync();
         }
-        else if (index == 4)
+        else if (index == 5)
         {
             _settingsPanel.RefreshAllViews();
         }
@@ -339,9 +402,13 @@ public sealed class MainForm : Form
                 break;
             case 3:
                 await _bloatwarePanel.RefreshAllAsync();
-                SetStatusAndAnnounce("تم تحديث قوائم التطبيقات والخدمات.", false);
+                SetStatusAndAnnounce("تم تحديث قوائم البرامج والخدمات وبدء التشغيل.", false);
                 break;
             case 4:
+                await _systemHealthPanel.RefreshAllAsync();
+                SetStatusAndAnnounce("تم تحديث فحص صحة الجهاز والطاقة ونقاط الاستعادة.", false);
+                break;
+            case 5:
                 _settingsPanel.RefreshAllViews();
                 SetStatusAndAnnounce("تم تحديث الإعدادات والمجدول وسجل التنفيذ.", false);
                 break;
@@ -375,7 +442,7 @@ public sealed class MainForm : Form
         Activate();
     }
 
-    private async Task RunQuickTrayRamOptimizeAsync()
+    private async Task RunQuickTrayRamOptimizeAsync(bool announceViaNvda)
     {
         var res = await _ramService.OptimizeRamAsync(new RamCleanOptions
         {
@@ -383,9 +450,23 @@ public sealed class MainForm : Form
             PurgeLowPriorityStandbyList = true
         }, _settings.ExcludedRamProcesses);
 
-        var msg = $"تحسين الرام السريع: تم تحرير {ByteSizeFormatter.Format(res.FreedBytes)}.";
-        _logger.Append("علبة النظام", "تحسين الرام السريع", true, msg);
-        _trayIcon.ShowBalloonTip(2500, "أداة صيانة النظام", msg, ToolTipIcon.Info);
+        var msg = $"تنظيف الرام السريع: تم تحرير {ByteSizeFormatter.Format(res.FreedBytes)} وتقليص {res.TrimmedProcessCount} عملية.";
+        _logger.Append("الاختصار العالمي / علبة النظام", "تحسين الرام السريع", true, msg);
+
+        if (Visible)
+        {
+            if (_activeSectionIndex == 0) await _dashboardPanel.RefreshSummaryAsync(announce: false);
+            else if (_activeSectionIndex == 2) _ramPanel.RefreshRamStatusSilently();
+        }
+        else
+        {
+            _trayIcon.ShowBalloonTip(2500, "أداة صيانة النظام", msg, ToolTipIcon.Info);
+        }
+
+        if (announceViaNvda)
+        {
+            SetStatusAndAnnounce(msg, urgent: false);
+        }
     }
 
     private async Task CheckAutoRamThresholdAsync()

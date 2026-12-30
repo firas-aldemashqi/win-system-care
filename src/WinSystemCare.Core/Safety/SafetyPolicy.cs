@@ -418,6 +418,106 @@ public static class SafetyPolicy
 
     public static IReadOnlyCollection<string> GetKnownOptionalServiceNames() => KnownOptionalServices.Keys;
 
+    public static SafetyDecision EvaluateStartupItem(string name, string command)
+    {
+        var combined = $"{name} {command}";
+
+        string[] protectedPatterns =
+        [
+            "nvda",
+            "narrator",
+            "jfw",
+            "jaws",
+            "securityhealth",
+            "windowsdefender",
+            "msmpeng",
+            "realtek",
+            "rtkaud",
+            "ravcpl",
+            "wavesmaxx",
+            "dolby",
+            "nahimic",
+            "winsystemcare"
+        ];
+
+        if (protectedPatterns.Any(p => combined.Contains(p, StringComparison.OrdinalIgnoreCase)))
+        {
+            return SafetyDecision.Protected("عنصر بدء تشغيل مرتبط بقارئ الشاشة NVDA أو الأمان أو الصوت، ومقفل لحمايتك.");
+        }
+
+        string[] cautionPatterns =
+        [
+            "onedrive",
+            "dropbox",
+            "googledrive",
+            "synaptics",
+            "elan",
+            "igfx",
+            "nvbackend",
+            "amd",
+            "bluetooth"
+        ];
+
+        if (cautionPatterns.Any(p => combined.Contains(p, StringComparison.OrdinalIgnoreCase)))
+        {
+            return SafetyDecision.Caution(
+                "برنامج مزامنة أو عتاد مساند.",
+                $"تعطيل ({name}) من بدء التشغيل آمن للنظام لكنه سيوقف تشغيله تلقائياً عند الإقلاع حتى تفتحه يدوياً أو تعيد تفعيله.");
+        }
+
+        return SafetyDecision.Safe("برنامج بدء تشغيل اختياري يمكن تعطيله بأمان لتسريع الإقلاع وتوفير الرام، مع إمكانية إعادة تفعيله لاحقاً.");
+    }
+
+    public static SafetyDecision EvaluateWin32Program(string displayName, string publisher)
+    {
+        var combined = $"{displayName} {publisher}";
+
+        string[] protectedPatterns =
+        [
+            "nvda",
+            "nonvisual desktop access",
+            "jaws",
+            "microsoft visual c++",
+            "windows desktop runtime",
+            "microsoft .net runtime",
+            "microsoft edge webview2",
+            "realtek high definition audio",
+            "realtek audio",
+            "windows security",
+            "win system care",
+            "أداة صيانة النظام"
+        ];
+
+        if (protectedPatterns.Any(p => combined.Contains(p, StringComparison.OrdinalIgnoreCase)))
+        {
+            return SafetyDecision.Protected("برنامج أساسي لقارئ الشاشة أو الصوت أو مكتبات تشغيل البرامج، ومقفل لحماية جهازك.");
+        }
+
+        string[] cautionPatterns =
+        [
+            "driver",
+            "chipset",
+            "graphics",
+            "nvidia",
+            "amd software",
+            "intel",
+            "antivirus",
+            "security",
+            "office",
+            "microsoft 365",
+            ".net"
+        ];
+
+        if (cautionPatterns.Any(p => combined.Contains(p, StringComparison.OrdinalIgnoreCase)))
+        {
+            return SafetyDecision.Caution(
+                "برنامج مهم أو تعريف عتاد.",
+                $"البرنامج ({displayName}) يبدو مرتبطاً بتعريف عتاد أو حزمة أساسية. تأكد من رغبتك في إلغاء تثبيته قبل المتابعة.");
+        }
+
+        return SafetyDecision.Safe("برنامج مستخدم عادي يمكن تشغيل أداة إلغاء التثبيت الرسمية الخاصة به.");
+    }
+
     public static string NormalizeProcessName(string name)
     {
         if (string.IsNullOrWhiteSpace(name)) return string.Empty;

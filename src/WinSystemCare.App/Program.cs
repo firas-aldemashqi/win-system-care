@@ -19,6 +19,10 @@ internal static class Program
         var ramService = new RamService();
         var restorePointService = new RestorePointService();
         var bloatwareService = new BloatwareService(restorePointService);
+        var win32AppsService = new Win32AppsService(restorePointService);
+        var startupService = new StartupService();
+        var maintenanceService = new SystemMaintenanceService();
+        var healthService = new HardwareHealthService();
         var schedulerService = new SchedulerService(settingsStore, logger, storageService, ramService);
 
         // وضع التنفيذ الصامت بالخلفية عند الاستدعاء من Windows Task Scheduler
@@ -53,6 +57,11 @@ internal static class Program
             storageService,
             ramService,
             bloatwareService,
+            win32AppsService,
+            startupService,
+            maintenanceService,
+            healthService,
+            restorePointService,
             schedulerService,
             startMinimized);
         Application.Run(mainForm);

@@ -18,6 +18,13 @@ public sealed class StoragePanel : UserControl
     private readonly ListView _categoriesList;
     private readonly Label _scanTotalLabel;
 
+    // تبويب محلل حجم المجلدات
+    private readonly TextBox _analyzerFolderBox;
+    private readonly Label _analyzerSummaryLabel;
+    private readonly ListView _analyzerList;
+    private readonly Button _btnCancelAnalyzer;
+    private CancellationTokenSource? _analyzerCts;
+
     // تبويب الملفات الكبيرة
     private readonly TextBox _largeFolderBox;
     private readonly NumericUpDown _largeMinMbNum;
@@ -80,23 +87,27 @@ public sealed class StoragePanel : UserControl
         var cleanTab = new TabPage("تنظيف التخزين") { Padding = new Padding(8) };
         (_categoriesList, _scanTotalLabel) = BuildCleanTab(cleanTab);
 
-        // 2. تبويب الملفات الكبيرة
+        // 2. تبويب محلل حجم المجلدات (جديد)
+        var analyzerTab = new TabPage("محلل حجم المجلدات") { Padding = new Padding(8) };
+        (_analyzerFolderBox, _analyzerSummaryLabel, _analyzerList, _btnCancelAnalyzer) = BuildFolderAnalyzerTab(analyzerTab);
+
+        // 3. تبويب الملفات الكبيرة
         var largeTab = new TabPage("الملفات الكبيرة") { Padding = new Padding(8) };
         (_largeFolderBox, _largeMinMbNum, _largeFilesList) = BuildLargeFilesTab(largeTab);
 
-        // 3. تبويب الملفات المكررة
+        // 4. تبويب الملفات المكررة
         var dupTab = new TabPage("الملفات المكررة") { Padding = new Padding(8) };
         (_dupFolderBox, _dupMinKbNum, _dupFilesList) = BuildDuplicateFilesTab(dupTab);
 
-        // 4. تبويب المجلدات الفارغة
+        // 5. تبويب المجلدات الفارغة
         var emptyTab = new TabPage("المجلدات الفارغة") { Padding = new Padding(8) };
         (_emptyFolderBox, _emptyFoldersList) = BuildEmptyFoldersTab(emptyTab);
 
-        // 5. تبويب الأقراص والاستثناءات
+        // 6. تبويب الأقراص والاستثناءات
         var drivesTab = new TabPage("الأقراص والاستثناءات") { Padding = new Padding(8) };
         (_drivesList, _excludedFoldersList) = BuildDrivesAndExclusionsTab(drivesTab);
 
-        tabs.TabPages.AddRange([cleanTab, largeTab, dupTab, emptyTab, drivesTab]);
+        tabs.TabPages.AddRange([cleanTab, analyzerTab, largeTab, dupTab, emptyTab, drivesTab]);
         root.Controls.Add(tabs, 0, 1);
         Controls.Add(root);
 
@@ -658,6 +669,192 @@ public sealed class StoragePanel : UserControl
         if (dlg.ShowDialog(this) == DialogResult.OK)
         {
             target.Text = dlg.SelectedPath;
+        }
+    }
+
+    private (TextBox, Label, ListView, Button) BuildFolderAnalyzerTab(TabPage tab)
+    {
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 4, ColumnCount = 1 };
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+
+        var top = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+        top.Controls.Add(new Label { Text = "المسار:", AutoSize = true, Margin = new Padding(4, 9, 4, 4) });
+        var folderBox = new TextBox
+        {
+            Width = 300,
+            Text = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            AccessibleName = "مسار تحليل حجم المجلدات"
+        };
+        top.Controls.Add(folderBox);
+        top.Controls.Add(NvdaHelper.CreateAccessibleButton("استعراض...", "اختيار قرص أو مجلد لتحليل أحجامه", (_, _) => BrowseFolderInto(folderBox), 95));
+        top.Controls.Add(NvdaHelper.CreateAccessibleButton("تحليل الأحجام", "حساب أحجام جميع المجلدات الفرعية وترتيبها من الأكبر للأصغر", async (_, _) => await RunFolderAnalyzerAsync(), 130));
+        var btnCancel = NvdaHelper.CreateAccessibleButton("إيقاف", "إيقاف التحليل الجاري", (_, _) => _analyzerCts?.Cancel(), 80);
+        btnCancel.Enabled = false;
+        top.Controls.Add(btnCancel);
+
+        var summaryLabel = new Label
+        {
+            Text = "اختر مساراً واضغط (تحليل الأحجام). داخل النتائج: Enter للدخول للمجلد، وBackspace للرجوع للأعلى.",
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleRight,
+            AccessibleName = "حالة محلل حجم المجلدات"
+        };
+
+        var list = NvdaHelper.CreateAccessibleListView(
+            "نتائج محلل حجم المجلدات",
+            "اضغط Enter للدخول للمجلد المحدد، أو Backspace للرجوع للمجلد الأعلى، أو Shift+F10 لقائمة الخيارات.");
+        list.Columns.Add("الاسم", 240);
+        list.Columns.Add("النوع", 75);
+        list.Columns.Add("الحجم", 115);
+        list.Columns.Add("النسبة", 80);
+        list.Columns.Add("عدد الملفات", 95);
+        list.Columns.Add("المسار الكامل", 300);
+        list.KeyDown += async (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                e.Handled = true;
+                await DrillIntoSelectedFolderAsync();
+            }
+            else if (e.KeyCode == Keys.Back)
+            {
+                e.Handled = true;
+                await GoUpAnalyzerFolderAsync();
+            }
+        };
+        list.DoubleClick += async (_, _) => await DrillIntoSelectedFolderAsync();
+
+        var menu = new ContextMenuStrip { RightToLeft = RightToLeft.Yes };
+        menu.Items.Add("الدخول للمجلد وتحليله (Enter)", null, async (_, _) => await DrillIntoSelectedFolderAsync());
+        menu.Items.Add("الرجوع للمجلد الأعلى (Backspace)", null, async (_, _) => await GoUpAnalyzerFolderAsync());
+        menu.Items.Add("فتح في مستكشف ويندوز", null, (_, _) => OpenSelectedAnalyzerItemInExplorer());
+        menu.Items.Add("إضافة لقائمة الاستثناءات", null, (_, _) => ExcludeSelectedAnalyzerFolder());
+        list.ContextMenuStrip = menu;
+
+        var bottom = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+        bottom.Controls.Add(NvdaHelper.CreateAccessibleButton("الدخول للمجلد (Enter)", "تحليل محتويات المجلد الفرعي المحدد", async (_, _) => await DrillIntoSelectedFolderAsync(), 165));
+        bottom.Controls.Add(NvdaHelper.CreateAccessibleButton("للأعلى (Backspace)", "العودة للمجلد الأب", async (_, _) => await GoUpAnalyzerFolderAsync(), 155));
+        bottom.Controls.Add(NvdaHelper.CreateAccessibleButton("فتح في المستكشف", "فتح المجلد أو الملف المحدد في مستكشف ويندوز", (_, _) => OpenSelectedAnalyzerItemInExplorer(), 145));
+
+        layout.Controls.Add(top, 0, 0);
+        layout.Controls.Add(summaryLabel, 0, 1);
+        layout.Controls.Add(list, 0, 2);
+        layout.Controls.Add(bottom, 0, 3);
+        tab.Controls.Add(layout);
+
+        return (folderBox, summaryLabel, list, btnCancel);
+    }
+
+    private async Task RunFolderAnalyzerAsync()
+    {
+        var folder = _analyzerFolderBox.Text.Trim();
+        if (!Directory.Exists(folder))
+        {
+            _statusCallback("المسار المحدد للتحليل غير موجود.", true);
+            return;
+        }
+
+        _analyzerCts?.Cancel();
+        _analyzerCts?.Dispose();
+        _analyzerCts = new CancellationTokenSource();
+        _btnCancelAnalyzer.Enabled = true;
+
+        try
+        {
+            _statusCallback($"جارٍ تحليل أحجام المجلدات داخل ({folder})...", false);
+            var progress = new Progress<string>(msg => _analyzerSummaryLabel.Text = msg);
+            var items = await _storageService.AnalyzeFolderSizesAsync(
+                folder, _settings.ExcludedStorageFolders, progress, _analyzerCts.Token);
+
+            _analyzerList.BeginUpdate();
+            _analyzerList.Items.Clear();
+            foreach (var it in items)
+            {
+                var row = new ListViewItem(it.Name) { Tag = it };
+                row.SubItems.Add(it.IsDirectory ? "مجلد" : "ملف");
+                row.SubItems.Add(ByteSizeFormatter.Format(it.SizeBytes));
+                row.SubItems.Add($"{it.PercentOfParent:0.0}%");
+                row.SubItems.Add(it.FileCount.ToString());
+                row.SubItems.Add(it.FullPath);
+                _analyzerList.Items.Add(row);
+            }
+            _analyzerList.EndUpdate();
+
+            var total = items.Sum(x => x.SizeBytes);
+            var summary = $"اكتمل تحليل ({folder}): إجمالي {ByteSizeFormatter.Format(total)} موزّعة على {items.Count} عنصر.";
+            _analyzerSummaryLabel.Text = summary;
+            _statusCallback(summary, false);
+        }
+        catch (OperationCanceledException)
+        {
+            _analyzerSummaryLabel.Text = "تم إيقاف تحليل حجم المجلدات.";
+            _statusCallback("تم إيقاف تحليل حجم المجلدات.", false);
+        }
+        finally
+        {
+            _btnCancelAnalyzer.Enabled = false;
+        }
+    }
+
+    private async Task DrillIntoSelectedFolderAsync()
+    {
+        if (_analyzerList.SelectedItems.Count == 0 || _analyzerList.SelectedItems[0].Tag is not FolderSizeItem item)
+            return;
+
+        if (!item.IsDirectory)
+        {
+            _statusCallback("العنصر المحدد ملف وليس مجلداً.", true);
+            return;
+        }
+
+        _analyzerFolderBox.Text = item.FullPath;
+        await RunFolderAnalyzerAsync();
+    }
+
+    private async Task GoUpAnalyzerFolderAsync()
+    {
+        var current = _analyzerFolderBox.Text.Trim();
+        var parent = Directory.GetParent(current);
+        if (parent == null)
+        {
+            _statusCallback("أنت بالفعل في الجذر الأعلى للقرص.", false);
+            return;
+        }
+
+        _analyzerFolderBox.Text = parent.FullName;
+        await RunFolderAnalyzerAsync();
+    }
+
+    private void OpenSelectedAnalyzerItemInExplorer()
+    {
+        if (_analyzerList.SelectedItems.Count == 0 || _analyzerList.SelectedItems[0].Tag is not FolderSizeItem item)
+            return;
+
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                var args = item.IsDirectory ? $"\"{item.FullPath}\"" : $"/select,\"{item.FullPath}\"";
+                Process.Start("explorer.exe", args);
+            }
+        }
+        catch { }
+    }
+
+    private void ExcludeSelectedAnalyzerFolder()
+    {
+        if (_analyzerList.SelectedItems.Count == 0 || _analyzerList.SelectedItems[0].Tag is not FolderSizeItem item || !item.IsDirectory)
+            return;
+
+        if (!_settings.ExcludedStorageFolders.Any(f => f.Equals(item.FullPath, StringComparison.OrdinalIgnoreCase)))
+        {
+            _settings.ExcludedStorageFolders.Add(item.FullPath);
+            _settingsStore.Save(_settings);
+            PopulateExcludedFolders();
+            _statusCallback($"تمت إضافة ({item.FullPath}) إلى قائمة الاستثناءات.", false);
         }
     }
 }

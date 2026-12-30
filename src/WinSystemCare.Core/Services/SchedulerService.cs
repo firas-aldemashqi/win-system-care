@@ -223,6 +223,14 @@ public sealed class SchedulerService
                 summaryParts.Add($"تحسين الأقراص: {okDrives} من {drives.Count} قرص");
             }
 
+            // 4. تنظيف ذاكرة DNS
+            if (rule.Actions.HasFlag(ScheduledActionFlags.FlushDns))
+            {
+                var maint = new SystemMaintenanceService();
+                var dnsRes = await maint.FlushDnsAsync(cancellationToken);
+                summaryParts.Add(dnsRes.Success ? "تنظيف DNS: تم بنجاح" : "تنظيف DNS: تعذر");
+            }
+
             var fullSummary = summaryParts.Count > 0
                 ? string.Join(" | ", summaryParts)
                 : "لم تكن هناك مهام محددة داخل القاعدة.";

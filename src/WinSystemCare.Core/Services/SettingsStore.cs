@@ -53,4 +53,25 @@ public sealed class SettingsStore
             File.WriteAllText(SettingsFilePath, json);
         }
     }
+
+    public void ExportToFile(AppSettings settings, string targetFilePath)
+    {
+        lock (_sync)
+        {
+            var json = JsonSerializer.Serialize(settings, JsonOptions);
+            File.WriteAllText(targetFilePath, json);
+        }
+    }
+
+    public AppSettings ImportFromFile(string sourceFilePath)
+    {
+        lock (_sync)
+        {
+            var json = File.ReadAllText(sourceFilePath);
+            var imported = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions)
+                ?? throw new InvalidDataException("ملف الإعدادات غير صالح أو فارغ.");
+            Save(imported);
+            return imported;
+        }
+    }
 }

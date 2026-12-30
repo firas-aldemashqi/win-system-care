@@ -9,34 +9,57 @@ namespace WinSystemCare.App.Controls;
 public sealed class BloatwarePanel : UserControl
 {
     private readonly BloatwareService _bloatwareService;
+    private readonly Win32AppsService _win32AppsService;
+    private readonly StartupService _startupService;
     private readonly AppSettings _settings;
     private readonly SettingsStore _settingsStore;
     private readonly ExecutionLogger _logger;
     private readonly Action<string, bool> _statusCallback;
 
-    // تبويب التطبيقات
+    // 1. تطبيقات المتجر وويندوز (AppX)
     private readonly TextBox _appSearchBox;
     private readonly ComboBox _appFilterCombo;
     private readonly ListView _appsList;
     private readonly Button _btnRemoveApp;
     private List<WindowsAppItem> _apps = [];
 
-    // تبويب الخدمات
+    // 2. البرامج التقليدية (Win32)
+    private readonly TextBox _win32SearchBox;
+    private readonly ComboBox _win32FilterCombo;
+    private readonly ListView _win32List;
+    private readonly Button _btnUninstallWin32;
+    private List<Win32ProgramItem> _win32Programs = [];
+    private bool _win32LoadedOnce;
+
+    // 3. خدمات ويندوز
     private readonly ComboBox _serviceFilterCombo;
     private readonly ListView _servicesList;
     private readonly Button _btnDisableService;
     private readonly Button _btnManualService;
     private readonly Button _btnRestoreService;
     private List<WindowsServiceItem> _services = [];
+    private bool _servicesLoadedOnce;
+
+    // 4. برامج بدء التشغيل (Startup Manager)
+    private readonly ComboBox _startupFilterCombo;
+    private readonly ListView _startupList;
+    private readonly Button _btnDisableStartup;
+    private readonly Button _btnEnableStartup;
+    private List<StartupEntryItem> _startupEntries = [];
+    private bool _startupLoadedOnce;
 
     public BloatwarePanel(
         BloatwareService bloatwareService,
+        Win32AppsService win32AppsService,
+        StartupService startupService,
         AppSettings settings,
         SettingsStore settingsStore,
         ExecutionLogger logger,
         Action<string, bool> statusCallback)
     {
         _bloatwareService = bloatwareService;
+        _win32AppsService = win32AppsService;
+        _startupService = startupService;
         _settings = settings;
         _settingsStore = settingsStore;
         _logger = logger;
@@ -44,7 +67,7 @@ public sealed class BloatwarePanel : UserControl
 
         NvdaHelper.ApplyRtlDefaults(this);
         Dock = DockStyle.Fill;
-        AccessibleName = "تطبيقات وخدمات ويندوز المرفقة";
+        AccessibleName = "البرامج والخدمات وبدء التشغيل";
 
         var root = new TableLayoutPanel
         {
@@ -56,23 +79,48 @@ public sealed class BloatwarePanel : UserControl
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        root.Controls.Add(NvdaHelper.CreateHeading("تطبيقات وخدمات ويندوز — مع حد أمان صارم"), 0, 0);
+        root.Controls.Add(NvdaHelper.CreateHeading("البرامج والخدمات وبرامج بدء التشغيل — بحد أمان صارم"), 0, 0);
 
         var tabs = new TabControl
         {
             Dock = DockStyle.Fill,
             RightToLeft = RightToLeft.Yes,
             RightToLeftLayout = true,
-            AccessibleName = "تبويبات التطبيقات والخدمات"
+            AccessibleName = "تبويبات البرامج والخدمات وبدء التشغيل"
         };
 
         var appsTab = new TabPage("تطبيقات ويندوز والمتجر") { Padding = new Padding(8) };
         (_appSearchBox, _appFilterCombo, _appsList, _btnRemoveApp) = BuildAppsTab(appsTab);
 
+        var win32Tab = new TabPage("البرامج التقليدية") { Padding = new Padding(8) };
+        (_win32SearchBox, _win32FilterCombo, _win32List, _btnUninstallWin32) = BuildWin32Tab(win32Tab);
+
         var servicesTab = new TabPage("خدمات ويندوز") { Padding = new Padding(8) };
         (_serviceFilterCombo, _servicesList, _btnDisableService, _btnManualService, _btnRestoreService) = BuildServicesTab(servicesTab);
 
-        tabs.TabPages.AddRange([appsTab, servicesTab]);
+        var startupTab = new TabPage("برامج بدء التشغيل") { Padding = new Padding(8) };
+        (_startupFilterCombo, _startupList, _btnDisableStartup, _btnEnableStartup) = BuildStartupTab(startupTab);
+
+        tabs.TabPages.AddRange([appsTab, win32Tab, servicesTab, startupTab]);
+        tabs.SelectedIndexChanged += async (_, _) =>
+        {
+            if (tabs.SelectedIndex == 1 && !_win32LoadedOnce)
+            {
+                _win32LoadedOnce = true;
+                await LoadWin32ProgramsAsync(announce: false);
+            }
+            else if (tabs.SelectedIndex == 2 && !_servicesLoadedOnce)
+            {
+                _servicesLoadedOnce = true;
+                await LoadServicesAsync(announce: false);
+            }
+            else if (tabs.SelectedIndex == 3 && !_startupLoadedOnce)
+            {
+                _startupLoadedOnce = true;
+                await LoadStartupEntriesAsync(announce: false);
+            }
+        };
+
         root.Controls.Add(tabs, 0, 1);
         Controls.Add(root);
     }
@@ -86,22 +134,13 @@ public sealed class BloatwarePanel : UserControl
 
         var top = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
         top.Controls.Add(new Label { Text = "بحث:", AutoSize = true, Margin = new Padding(4, 9, 4, 4) });
-        var searchBox = new TextBox { Width = 220, AccessibleName = "بحث في التطبيقات" };
+        var searchBox = new TextBox { Width = 220, AccessibleName = "بحث في تطبيقات ويندوز والمتجر" };
         searchBox.TextChanged += (_, _) => RenderApps();
         top.Controls.Add(searchBox);
 
         top.Controls.Add(new Label { Text = "عرض:", AutoSize = true, Margin = new Padding(12, 9, 4, 4) });
-        var filterCombo = new ComboBox
-        {
-            DropDownStyle = ComboBoxStyle.DropDownList,
-            Width = 250,
-            AccessibleName = "تصفية عرض التطبيقات"
-        };
-        filterCombo.Items.AddRange(
-        [
-            "التطبيقات القابلة للإزالة فقط",
-            "جميع التطبيقات (مع المحمية للقراءة فقط)"
-        ]);
+        var filterCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 250, AccessibleName = "تصفية عرض التطبيقات" };
+        filterCombo.Items.AddRange(["التطبيقات القابلة للإزالة فقط", "جميع التطبيقات (مع المحمية للقراءة فقط)"]);
         filterCombo.SelectedIndex = 0;
         filterCombo.SelectedIndexChanged += async (_, _) => await LoadAppsAsync(announce: false);
         top.Controls.Add(filterCombo);
@@ -129,25 +168,75 @@ public sealed class BloatwarePanel : UserControl
         list.ContextMenuStrip = appMenu;
 
         var bottom = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
-        var btnRemove = NvdaHelper.CreateAccessibleButton(
-            "إزالة التطبيق المحدد...",
-            "فتح نافذة تأكيد حذف التطبيق مع خيار الحذف لجميع المستخدمين",
-            async (_, _) => await RemoveSelectedAppAsync(),
-            195);
+        var btnRemove = NvdaHelper.CreateAccessibleButton("إزالة التطبيق المحدد...", "فتح نافذة تأكيد حذف التطبيق مع خيار الحذف لجميع المستخدمين", async (_, _) => await RemoveSelectedAppAsync(), 195);
         btnRemove.Enabled = false;
-        var btnRefresh = NvdaHelper.CreateAccessibleButton(
-            "تحديث القائمة",
-            "إعادة قراءة التطبيقات المثبتة من ويندوز",
-            async (_, _) => await LoadAppsAsync(announce: true),
-            145);
+        bottom.Controls.Add(btnRemove);
+        bottom.Controls.Add(NvdaHelper.CreateAccessibleButton("تحديث القائمة", "إعادة قراءة التطبيقات المثبتة", async (_, _) => await LoadAppsAsync(announce: true), 145));
 
-        bottom.Controls.AddRange([btnRemove, btnRefresh]);
         layout.Controls.Add(top, 0, 0);
         layout.Controls.Add(list, 0, 1);
         layout.Controls.Add(bottom, 0, 2);
         tab.Controls.Add(layout);
 
         return (searchBox, filterCombo, list, btnRemove);
+    }
+
+    private (TextBox, ComboBox, ListView, Button) BuildWin32Tab(TabPage tab)
+    {
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+
+        var top = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+        top.Controls.Add(new Label { Text = "بحث:", AutoSize = true, Margin = new Padding(4, 9, 4, 4) });
+        var searchBox = new TextBox { Width = 220, AccessibleName = "بحث في البرامج التقليدية" };
+        searchBox.TextChanged += (_, _) => RenderWin32Programs();
+        top.Controls.Add(searchBox);
+
+        top.Controls.Add(new Label { Text = "عرض:", AutoSize = true, Margin = new Padding(12, 9, 4, 4) });
+        var filterCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 250, AccessibleName = "تصفية البرامج التقليدية" };
+        filterCombo.Items.AddRange(["البرامج القابلة للإزالة فقط", "جميع البرامج (مع المحمية مثل NVDA ومكتبات التشغيل)"]);
+        filterCombo.SelectedIndex = 0;
+        filterCombo.SelectedIndexChanged += async (_, _) => await LoadWin32ProgramsAsync(announce: false);
+        top.Controls.Add(filterCombo);
+
+        var list = NvdaHelper.CreateAccessibleListView(
+            "قائمة البرامج التقليدية المثبتة",
+            "اضغط Enter أو Delete لتشغيل أداة إلغاء التثبيت الرسمية للبرنامج المحدد. NVDA ومكتبات التشغيل محمية.");
+        list.Columns.Add("اسم البرنامج", 250);
+        list.Columns.Add("الحجم التقريبي", 105);
+        list.Columns.Add("الإصدار", 100);
+        list.Columns.Add("مستوى الأمان", 110);
+        list.Columns.Add("الناشر", 180);
+        list.Columns.Add("تاريخ التثبيت", 105);
+        list.SelectedIndexChanged += (_, _) => UpdateWin32Buttons();
+        list.KeyDown += async (_, e) =>
+        {
+            if (e.KeyCode is Keys.Delete or Keys.Enter && _btnUninstallWin32.Enabled)
+            {
+                e.Handled = true;
+                await UninstallSelectedWin32Async();
+            }
+        };
+
+        var menu = new ContextMenuStrip { RightToLeft = RightToLeft.Yes };
+        menu.Items.Add("إلغاء تثبيت البرنامج المحدد...", null, async (_, _) => await UninstallSelectedWin32Async());
+        menu.Items.Add("تحديث القائمة", null, async (_, _) => await LoadWin32ProgramsAsync(announce: true));
+        list.ContextMenuStrip = menu;
+
+        var bottom = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+        var btnUninstall = NvdaHelper.CreateAccessibleButton("إلغاء تثبيت البرنامج المحدد...", "تشغيل أداة إلغاء التثبيت الرسمية للبرنامج المختار", async (_, _) => await UninstallSelectedWin32Async(), 215);
+        btnUninstall.Enabled = false;
+        bottom.Controls.Add(btnUninstall);
+        bottom.Controls.Add(NvdaHelper.CreateAccessibleButton("تحديث القائمة", "إعادة قراءة البرامج التقليدية المثبتة", async (_, _) => await LoadWin32ProgramsAsync(announce: true), 145));
+
+        layout.Controls.Add(top, 0, 0);
+        layout.Controls.Add(list, 0, 1);
+        layout.Controls.Add(bottom, 0, 2);
+        tab.Controls.Add(layout);
+
+        return (searchBox, filterCombo, list, btnUninstall);
     }
 
     private (ComboBox, ListView, Button, Button, Button) BuildServicesTab(TabPage tab)
@@ -159,12 +248,7 @@ public sealed class BloatwarePanel : UserControl
 
         var top = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
         top.Controls.Add(new Label { Text = "تصفية الخدمات:", AutoSize = true, Margin = new Padding(4, 9, 4, 4) });
-        var filterCombo = new ComboBox
-        {
-            DropDownStyle = ComboBoxStyle.DropDownList,
-            Width = 320,
-            AccessibleName = "تصفية عرض خدمات ويندوز"
-        };
+        var filterCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320, AccessibleName = "تصفية عرض خدمات ويندوز" };
         filterCombo.Items.AddRange(
         [
             "الخدمات الاختيارية الشائعة فقط (أكثر أماناً ووضوحاً)",
@@ -210,10 +294,59 @@ public sealed class BloatwarePanel : UserControl
         return (filterCombo, list, btnDisable, btnManual, btnRestore);
     }
 
+    private (ComboBox, ListView, Button, Button) BuildStartupTab(TabPage tab)
+    {
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+
+        var top = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+        top.Controls.Add(new Label { Text = "عرض:", AutoSize = true, Margin = new Padding(4, 9, 4, 4) });
+        var filterCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 285, AccessibleName = "تصفية برامج بدء التشغيل" };
+        filterCombo.Items.AddRange(["جميع برامج بدء التشغيل (المحمية مقفلة)", "البرامج القابلة للتعطيل فقط"]);
+        filterCombo.SelectedIndex = 0;
+        filterCombo.SelectedIndexChanged += async (_, _) => await LoadStartupEntriesAsync(announce: false);
+        top.Controls.Add(filterCombo);
+        top.Controls.Add(NvdaHelper.CreateAccessibleButton("تحديث القائمة", "إعادة قراءة برامج بدء التشغيل", async (_, _) => await LoadStartupEntriesAsync(announce: true), 140));
+
+        var list = NvdaHelper.CreateAccessibleListView(
+            "قائمة برامج بدء التشغيل",
+            "يعرض البرامج التي تقلع تلقائياً مع ويندوز. يمكنك تعطيلها بأمان وإعادة تفعيلها لاحقاً؛ NVDA والأمان والصوت محمية تلقائياً.");
+        list.Columns.Add("اسم البرنامج", 185);
+        list.Columns.Add("الحالة", 85);
+        list.Columns.Add("مستوى الأمان", 110);
+        list.Columns.Add("المصدر", 165);
+        list.Columns.Add("المسار / الأمر", 320);
+        list.SelectedIndexChanged += (_, _) => UpdateStartupButtons();
+
+        var menu = new ContextMenuStrip { RightToLeft = RightToLeft.Yes };
+        menu.Items.Add("تعطيل من بدء التشغيل (آمن وقابل للاستعادة)", null, async (_, _) => await DisableSelectedStartupAsync());
+        menu.Items.Add("إعادة تفعيل في بدء التشغيل", null, async (_, _) => await EnableSelectedStartupAsync());
+        menu.Items.Add("تحديث القائمة", null, async (_, _) => await LoadStartupEntriesAsync(announce: true));
+        list.ContextMenuStrip = menu;
+
+        var bottom = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+        var btnDisable = NvdaHelper.CreateAccessibleButton("تعطيل من بدء التشغيل", "إيقاف إقلاع البرنامج تلقائياً مع ويندوز مع حفظ نسخة للاستعادة", async (_, _) => await DisableSelectedStartupAsync(), 190);
+        var btnEnable = NvdaHelper.CreateAccessibleButton("إعادة تفعيل", "إعادة تشغيل البرنامج مع بدء ويندوز من النسخة الاحتياطية", async (_, _) => await EnableSelectedStartupAsync(), 135);
+        btnDisable.Enabled = false;
+        btnEnable.Enabled = false;
+        bottom.Controls.AddRange([btnDisable, btnEnable]);
+
+        layout.Controls.Add(top, 0, 0);
+        layout.Controls.Add(list, 0, 1);
+        layout.Controls.Add(bottom, 0, 2);
+        tab.Controls.Add(layout);
+
+        return (filterCombo, list, btnDisable, btnEnable);
+    }
+
     public async Task RefreshAllAsync()
     {
         await LoadAppsAsync(announce: false);
-        await LoadServicesAsync(announce: false);
+        if (_win32LoadedOnce) await LoadWin32ProgramsAsync(announce: false);
+        if (_servicesLoadedOnce) await LoadServicesAsync(announce: false);
+        if (_startupLoadedOnce) await LoadStartupEntriesAsync(announce: false);
     }
 
     private async Task LoadAppsAsync(bool announce)
@@ -222,8 +355,7 @@ public sealed class BloatwarePanel : UserControl
         _statusCallback("جارٍ قراءة تطبيقات ويندوز والمتجر...", false);
         _apps = await _bloatwareService.GetInstalledAppsAsync(includeProtected: includeProtected);
         RenderApps();
-        if (announce)
-            _statusCallback($"تم تحميل {_apps.Count} تطبيق.", false);
+        if (announce) _statusCallback($"تم تحميل {_apps.Count} تطبيق.", false);
     }
 
     private void RenderApps()
@@ -266,15 +398,11 @@ public sealed class BloatwarePanel : UserControl
             return;
         }
 
-        string title = decision.RequiresConfirmation
-            ? $"تحذير قبل حذف: {app.DisplayNameAr}"
-            : $"تأكيد إزالة التطبيق: {app.DisplayNameAr}";
-
+        string title = decision.RequiresConfirmation ? $"تحذير قبل حذف: {app.DisplayNameAr}" : $"تأكيد إزالة التطبيق: {app.DisplayNameAr}";
         string message = decision.RequiresConfirmation
             ? $"{decision.WarningMessageAr}{Environment.NewLine}{Environment.NewLine}هل أنت متأكد من إزالة التطبيق ({app.DisplayNameAr})؟"
             : $"سيتم إزالة التطبيق ({app.DisplayNameAr}) من النظام. يمكنك تحديد خيارات الإزالة الإضافية أدناه قبل المتابعة.";
 
-        // مربع "حذف لجميع المستخدمين" ومربع "نقطة الاستعادة" داخل نافذة التأكيد نفسها لسهولة الوصول بـ NVDA
         var confirm = SafetyConfirmDialog.ConfirmWithOptions(
             this,
             title,
@@ -289,19 +417,91 @@ public sealed class BloatwarePanel : UserControl
             return;
         }
 
-        bool removeAllUsers = confirm.GetOption("allUsers");
-        bool createRestorePoint = confirm.GetOption("restorePoint", _settings.CreateRestorePointBeforeChanges);
-
         _statusCallback($"جارٍ إزالة ({app.DisplayNameAr})...", false);
         var res = await _bloatwareService.RemoveAppAsync(
             app,
-            removeProvisionedForAllUsers: removeAllUsers,
+            removeProvisionedForAllUsers: confirm.GetOption("allUsers"),
             confirmedCaution: true,
-            createRestorePoint: createRestorePoint);
+            createRestorePoint: confirm.GetOption("restorePoint", _settings.CreateRestorePointBeforeChanges));
 
         _logger.Append("يدوي", $"حذف تطبيق: {app.DisplayNameAr}", res.Success, res.MessageAr);
-        if (res.Success)
-            await LoadAppsAsync(announce: false);
+        if (res.Success) await LoadAppsAsync(announce: false);
+        _statusCallback(res.MessageAr, !res.Success);
+    }
+
+    private async Task LoadWin32ProgramsAsync(bool announce)
+    {
+        bool includeProtected = _win32FilterCombo.SelectedIndex == 1;
+        _statusCallback("جارٍ قراءة البرامج التقليدية المثبتة...", false);
+        _win32Programs = await _win32AppsService.GetInstalledProgramsAsync(includeProtected);
+        RenderWin32Programs();
+        if (announce) _statusCallback($"تم تحميل {_win32Programs.Count} برنامج تقليدي.", false);
+    }
+
+    private void RenderWin32Programs()
+    {
+        var query = _win32SearchBox.Text.Trim();
+        var filtered = _win32Programs.Where(p =>
+            string.IsNullOrEmpty(query) ||
+            p.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            p.Publisher.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
+
+        _win32List.BeginUpdate();
+        _win32List.Items.Clear();
+        foreach (var p in filtered)
+        {
+            var item = new ListViewItem(p.DisplayName) { Tag = p };
+            item.SubItems.Add(p.EstimatedSizeBytes > 0 ? ByteSizeFormatter.Format(p.EstimatedSizeBytes) : "-");
+            item.SubItems.Add(string.IsNullOrWhiteSpace(p.Version) ? "-" : p.Version);
+            item.SubItems.Add(p.Safety.ToArabicLabel());
+            item.SubItems.Add(p.Publisher);
+            item.SubItems.Add(string.IsNullOrWhiteSpace(p.InstallDate) ? "-" : p.InstallDate);
+            _win32List.Items.Add(item);
+        }
+        _win32List.EndUpdate();
+        UpdateWin32Buttons();
+    }
+
+    private void UpdateWin32Buttons()
+    {
+        var p = _win32List.SelectedItems.Count > 0 ? _win32List.SelectedItems[0].Tag as Win32ProgramItem : null;
+        _btnUninstallWin32.Enabled = p != null && p.CanUninstall;
+    }
+
+    private async Task UninstallSelectedWin32Async()
+    {
+        if (_win32List.SelectedItems.Count == 0 || _win32List.SelectedItems[0].Tag is not Win32ProgramItem p)
+            return;
+
+        var decision = SafetyPolicy.EvaluateWin32Program(p.DisplayName, p.Publisher);
+        if (!decision.CanExecute)
+        {
+            _statusCallback(decision.WarningMessageAr, true);
+            return;
+        }
+
+        var msg = decision.RequiresConfirmation
+            ? $"{decision.WarningMessageAr}{Environment.NewLine}{Environment.NewLine}سيتم فتح معالج إلغاء التثبيت الرسمي للبرنامج ({p.DisplayName})."
+            : $"سيتم تشغيل معالج إلغاء التثبيت الرسمي للبرنامج ({p.DisplayName}) من ({p.Publisher}).";
+
+        var confirm = SafetyConfirmDialog.ConfirmWithOptions(
+            this,
+            $"تأكيد إلغاء تثبيت: {p.DisplayName}",
+            msg,
+            "نعم، تشغيل إلغاء التثبيت",
+            new SafetyDialogOption("restorePoint", "إنشاء نقطة استعادة للنظام قبل إلغاء التثبيت", DefaultChecked: _settings.CreateRestorePointBeforeChanges));
+
+        if (!confirm.Confirmed)
+            return;
+
+        _statusCallback($"جارٍ تشغيل إلغاء تثبيت ({p.DisplayName})...", false);
+        var res = await _win32AppsService.LaunchUninstallerAsync(
+            p,
+            confirmedCaution: true,
+            createRestorePoint: confirm.GetOption("restorePoint", _settings.CreateRestorePointBeforeChanges));
+
+        _logger.Append("يدوي", $"إلغاء تثبيت برنامج: {p.DisplayName}", res.Success, res.MessageAr);
+        await LoadWin32ProgramsAsync(announce: false);
         _statusCallback(res.MessageAr, !res.Success);
     }
 
@@ -311,9 +511,7 @@ public sealed class BloatwarePanel : UserControl
         bool includeProtected = _serviceFilterCombo.SelectedIndex == 2;
 
         _statusCallback("جارٍ قراءة خدمات ويندوز...", false);
-        _services = await _bloatwareService.GetWindowsServicesAsync(
-            onlyCuratedOptional: onlyCurated,
-            includeProtected: includeProtected);
+        _services = await _bloatwareService.GetWindowsServicesAsync(onlyCurated, includeProtected);
 
         _servicesList.BeginUpdate();
         _servicesList.Items.Clear();
@@ -330,8 +528,7 @@ public sealed class BloatwarePanel : UserControl
         _servicesList.EndUpdate();
         UpdateServiceButtons();
 
-        if (announce)
-            _statusCallback($"تم تحميل {_services.Count} خدمة.", false);
+        if (announce) _statusCallback($"تم تحميل {_services.Count} خدمة.", false);
     }
 
     private void UpdateServiceButtons()
@@ -347,8 +544,7 @@ public sealed class BloatwarePanel : UserControl
 
         _btnDisableService.Enabled = svc.CanModify;
         _btnManualService.Enabled = svc.CanModify;
-        _btnRestoreService.Enabled = _settings.ServiceBackups.Any(b =>
-            b.ServiceName.Equals(svc.ServiceName, StringComparison.OrdinalIgnoreCase));
+        _btnRestoreService.Enabled = _settings.ServiceBackups.Any(b => b.ServiceName.Equals(svc.ServiceName, StringComparison.OrdinalIgnoreCase));
     }
 
     private async Task ChangeSelectedServiceAsync(string targetStartType)
@@ -383,11 +579,7 @@ public sealed class BloatwarePanel : UserControl
 
         _statusCallback($"جارٍ تحديث الخدمة ({svc.ServiceName})...", false);
         var res = await _bloatwareService.SetServiceStartTypeAsync(
-            svc,
-            targetStartType,
-            confirmedCaution: true,
-            _settings,
-            _settingsStore,
+            svc, targetStartType, confirmedCaution: true, _settings, _settingsStore,
             confirm.GetOption("restorePoint", _settings.CreateRestorePointBeforeChanges));
 
         _logger.Append("يدوي", $"تعديل خدمة: {svc.ServiceName}", res.Success, res.MessageAr);
@@ -404,6 +596,80 @@ public sealed class BloatwarePanel : UserControl
         var res = await _bloatwareService.RestoreServiceFromBackupAsync(svc.ServiceName, _settings, _settingsStore);
         _logger.Append("يدوي", $"استعادة خدمة: {svc.ServiceName}", res.Success, res.MessageAr);
         await LoadServicesAsync(announce: false);
+        _statusCallback(res.MessageAr, !res.Success);
+    }
+
+    private async Task LoadStartupEntriesAsync(bool announce)
+    {
+        bool includeProtected = _startupFilterCombo.SelectedIndex == 0;
+        _statusCallback("جارٍ قراءة برامج بدء التشغيل...", false);
+        _startupEntries = await _startupService.GetStartupEntriesAsync(_settings, includeProtected);
+
+        _startupList.BeginUpdate();
+        _startupList.Items.Clear();
+        foreach (var entry in _startupEntries)
+        {
+            var item = new ListViewItem(entry.Name) { Tag = entry };
+            item.SubItems.Add(entry.IsEnabled ? "مفعّل" : "معطّل");
+            item.SubItems.Add(entry.Safety.ToArabicLabel());
+            item.SubItems.Add(entry.SourceAr);
+            item.SubItems.Add(entry.Command);
+            _startupList.Items.Add(item);
+        }
+        _startupList.EndUpdate();
+        UpdateStartupButtons();
+
+        if (announce) _statusCallback($"تم تحميل {_startupEntries.Count} عنصر في بدء التشغيل.", false);
+    }
+
+    private void UpdateStartupButtons()
+    {
+        var entry = _startupList.SelectedItems.Count > 0 ? _startupList.SelectedItems[0].Tag as StartupEntryItem : null;
+        if (entry == null)
+        {
+            _btnDisableStartup.Enabled = false;
+            _btnEnableStartup.Enabled = false;
+            return;
+        }
+
+        _btnDisableStartup.Enabled = entry.IsEnabled && entry.CanModify;
+        _btnEnableStartup.Enabled = !entry.IsEnabled;
+    }
+
+    private async Task DisableSelectedStartupAsync()
+    {
+        if (_startupList.SelectedItems.Count == 0 || _startupList.SelectedItems[0].Tag is not StartupEntryItem entry)
+            return;
+
+        var decision = SafetyPolicy.EvaluateStartupItem(entry.Name, entry.Command);
+        if (!decision.CanExecute)
+        {
+            _statusCallback(decision.WarningMessageAr, true);
+            return;
+        }
+
+        bool confirmed = true;
+        if (decision.RequiresConfirmation)
+        {
+            confirmed = SafetyConfirmDialog.Confirm(this, $"تأكيد تعطيل بدء التشغيل: {entry.Name}",
+                decision.WarningMessageAr, "نعم، تعطيل من بدء التشغيل");
+            if (!confirmed) return;
+        }
+
+        var res = await _startupService.DisableEntryAsync(entry, confirmedCaution: confirmed, _settings, _settingsStore);
+        _logger.Append("بدء التشغيل", $"تعطيل: {entry.Name}", res.Success, res.MessageAr);
+        await LoadStartupEntriesAsync(announce: false);
+        _statusCallback(res.MessageAr, !res.Success);
+    }
+
+    private async Task EnableSelectedStartupAsync()
+    {
+        if (_startupList.SelectedItems.Count == 0 || _startupList.SelectedItems[0].Tag is not StartupEntryItem entry)
+            return;
+
+        var res = await _startupService.EnableEntryAsync(entry, _settings, _settingsStore);
+        _logger.Append("بدء التشغيل", $"إعادة تفعيل: {entry.Name}", res.Success, res.MessageAr);
+        await LoadStartupEntriesAsync(announce: false);
         _statusCallback(res.MessageAr, !res.Success);
     }
 }

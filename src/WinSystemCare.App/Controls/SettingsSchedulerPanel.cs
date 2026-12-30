@@ -12,6 +12,8 @@ public sealed class SettingsSchedulerPanel : UserControl
     private readonly SchedulerService _schedulerService;
     private readonly ExecutionLogger _logger;
     private readonly Action<string, bool> _statusCallback;
+    private readonly Action<AppSettings>? _onSettingsReplaced;
+    private readonly Action<bool>? _onGlobalHotkeyChanged;
 
     // المجدول التلقائي
     private readonly Label _rulesSummaryLabel;
@@ -35,13 +37,17 @@ public sealed class SettingsSchedulerPanel : UserControl
         SettingsStore settingsStore,
         SchedulerService schedulerService,
         ExecutionLogger logger,
-        Action<string, bool> statusCallback)
+        Action<string, bool> statusCallback,
+        Action<bool>? onGlobalHotkeyChanged = null,
+        Action<AppSettings>? onSettingsReplaced = null)
     {
         _settings = settings;
         _settingsStore = settingsStore;
         _schedulerService = schedulerService;
         _logger = logger;
         _statusCallback = statusCallback;
+        _onGlobalHotkeyChanged = onGlobalHotkeyChanged;
+        _onSettingsReplaced = onSettingsReplaced;
 
         NvdaHelper.ApplyRtlDefaults(this);
         Dock = DockStyle.Fill;
@@ -181,6 +187,7 @@ public sealed class SettingsSchedulerPanel : UserControl
         optionsList.Items.Add("نقل الملفات الكبيرة والمكررة المحذوفة إلى سلة المحذوفات بدلاً من الحذف النهائي", false);
         optionsList.Items.Add("تفعيل التحسين التلقائي الذكي للرام عند تجاوز النسبة المحددة أدناه", false);
         optionsList.Items.Add("إعلان نتيجة التنظيف التلقائي للرام صوتياً عبر NVDA (معطّل افتراضياً منعاً للمقاطعة)", false);
+        optionsList.Items.Add("تفعيل الاختصار العالمي (Ctrl+Alt+M) لتنظيف الرام السريع من أي مكان حتى أثناء التصغير", false);
         optionsList.ItemCheck += (_, e) =>
         {
             if (e.Index == 4)
@@ -245,7 +252,17 @@ public sealed class SettingsSchedulerPanel : UserControl
             "حفظ جميع الإعدادات",
             "حفظ الإعدادات وتطبيق التغييرات فوراً",
             async (_, _) => await SaveGeneralSettingsAsync(),
-            190));
+            175));
+        footer.Controls.Add(NvdaHelper.CreateAccessibleButton(
+            "تصدير الإعدادات...",
+            "حفظ نسخة احتياطية من إعدادات الأداة والمجدول وقوائم الاستثناءات كملف JSON",
+            (_, _) => ExportSettings(),
+            165));
+        footer.Controls.Add(NvdaHelper.CreateAccessibleButton(
+            "استيراد الإعدادات...",
+            "استعادة إعدادات الأداة وجداول الصيانة من ملف JSON محفوظ سابقاً",
+            (_, _) => ImportSettings(),
+            170));
 
         layout.Controls.Add(optionsGroup, 0, 0);
         layout.Controls.Add(ramValuesGroup, 0, 1);
@@ -312,6 +329,7 @@ public sealed class SettingsSchedulerPanel : UserControl
         _generalOptionsList.SetItemChecked(3, _settings.DeletePersonalFilesToRecycleBin);
         _generalOptionsList.SetItemChecked(4, _settings.AutoRamOptimizeEnabled);
         _generalOptionsList.SetItemChecked(5, _settings.AutoRamNotifyViaScreenReader);
+        _generalOptionsList.SetItemChecked(6, _settings.GlobalRamHotkeyEnabled);
 
         _numAutoRamThreshold.Value = Math.Clamp(_settings.AutoRamThresholdPercent, 50, 95);
         _numAutoRamCooldown.Value = Math.Clamp(_settings.AutoRamCooldownMinutes, 5, 240);
@@ -488,11 +506,13 @@ public sealed class SettingsSchedulerPanel : UserControl
         _settings.DeletePersonalFilesToRecycleBin = _generalOptionsList.GetItemChecked(3);
         _settings.AutoRamOptimizeEnabled = _generalOptionsList.GetItemChecked(4);
         _settings.AutoRamNotifyViaScreenReader = _generalOptionsList.GetItemChecked(5);
+        _settings.GlobalRamHotkeyEnabled = _generalOptionsList.GetItemChecked(6);
         _settings.AutoRamThresholdPercent = (int)_numAutoRamThreshold.Value;
         _settings.AutoRamCooldownMinutes = (int)_numAutoRamCooldown.Value;
 
         _settingsStore.Save(_settings);
-        _logger.Append("الإعدادات", "حفظ الإعدادات العامة", true, "تم حفظ تفضيلات الأداة وإعدادات الرام التلقائي.");
+        _onGlobalHotkeyChanged?.Invoke(_settings.GlobalRamHotkeyEnabled);
+        _logger.Append("الإعدادات", "حفظ الإعدادات العامة", true, "تم حفظ تفضيلات الأداة وإعدادات الرام التلقائي والاختصار العالمي.");
         RefreshLogList();
 
         if (startupChanged)
@@ -504,5 +524,84 @@ public sealed class SettingsSchedulerPanel : UserControl
         }
 
         _statusCallback("تم حفظ جميع الإعدادات بنجاح.", false);
+    }
+
+    private void ExportSettings()
+    {
+        using var dlg = new SaveFileDialog
+        {
+            Title = "تصدير إعدادات أداة صيانة النظام",
+            Filter = "ملف إعدادات JSON (*.json)|*.json",
+            FileName = $"WinSystemCare-Backup-{DateTime.Now:yyyy-MM-dd}.json"
+        };
+
+        if (dlg.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        try
+        {
+            _settingsStore.ExportToFile(_settings, dlg.FileName);
+            _logger.Append("الإعدادات", "تصدير الإعدادات", true, $"تم التصدير إلى: {dlg.FileName}");
+            RefreshLogList();
+            _statusCallback("تم تصدير جميع الإعدادات وجداول الصيانة وقوائم الاستثناءات بنجاح.", false);
+        }
+        catch (Exception ex)
+        {
+            _statusCallback($"تعذر تصدير الإعدادات: {ex.Message}", true);
+        }
+    }
+
+    private void ImportSettings()
+    {
+        using var dlg = new OpenFileDialog
+        {
+            Title = "استيراد إعدادات أداة صيانة النظام",
+            Filter = "ملف إعدادات JSON (*.json)|*.json"
+        };
+
+        if (dlg.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        if (!SafetyConfirmDialog.Confirm(this, "تأكيد استيراد الإعدادات",
+            "سيتم استبدال الإعدادات الحالية وجداول الصيانة وقوائم الاستثناءات بمحتويات الملف المختار. هل تريد المتابعة؟",
+            "نعم، استيراد الإعدادات"))
+            return;
+
+        try
+        {
+            var imported = _settingsStore.ImportFromFile(dlg.FileName);
+            // نسخ القيم داخل الكائن المشترك _settings حتى تنعكس فوراً على جميع الشاشات
+            _settings.MinimizeToTrayOnClose = imported.MinimizeToTrayOnClose;
+            _settings.StartWithWindows = imported.StartWithWindows;
+            _settings.CreateRestorePointBeforeChanges = imported.CreateRestorePointBeforeChanges;
+            _settings.DeletePersonalFilesToRecycleBin = imported.DeletePersonalFilesToRecycleBin;
+            _settings.AutoRamOptimizeEnabled = imported.AutoRamOptimizeEnabled;
+            _settings.AutoRamThresholdPercent = imported.AutoRamThresholdPercent;
+            _settings.AutoRamCooldownMinutes = imported.AutoRamCooldownMinutes;
+            _settings.AutoRamNotifyViaScreenReader = imported.AutoRamNotifyViaScreenReader;
+            _settings.GlobalRamHotkeyEnabled = imported.GlobalRamHotkeyEnabled;
+
+            _settings.ExcludedStorageFolders.Clear();
+            _settings.ExcludedStorageFolders.AddRange(imported.ExcludedStorageFolders);
+            _settings.ExcludedRamProcesses.Clear();
+            _settings.ExcludedRamProcesses.AddRange(imported.ExcludedRamProcesses);
+            _settings.ScheduledRules.Clear();
+            _settings.ScheduledRules.AddRange(imported.ScheduledRules);
+            _settings.ServiceBackups.Clear();
+            _settings.ServiceBackups.AddRange(imported.ServiceBackups);
+            _settings.DisabledStartupBackups.Clear();
+            _settings.DisabledStartupBackups.AddRange(imported.DisabledStartupBackups);
+
+            _onGlobalHotkeyChanged?.Invoke(_settings.GlobalRamHotkeyEnabled);
+            _onSettingsReplaced?.Invoke(_settings);
+            RefreshAllViews();
+            _logger.Append("الإعدادات", "استيراد الإعدادات", true, $"تم الاستيراد من: {dlg.FileName}");
+            RefreshLogList();
+            _statusCallback("تم استيراد الإعدادات وجداول الصيانة بنجاح.", false);
+        }
+        catch (Exception ex)
+        {
+            _statusCallback($"تعذر استيراد ملف الإعدادات: {ex.Message}", true);
+        }
     }
 }
