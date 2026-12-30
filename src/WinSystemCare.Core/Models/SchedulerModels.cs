@@ -58,13 +58,13 @@ public sealed class ScheduledTaskRule
     {
         var list = new List<string>();
         if (Actions.HasFlag(ScheduledActionFlags.CleanTempFiles)) list.Add("تنظيف الملفات المؤقتة");
-        if (Actions.HasFlag(ScheduledActionFlags.CleanBrowserCaches)) list.Add("تنظيف كاش المتصفحات");
-        if (Actions.HasFlag(ScheduledActionFlags.CleanWindowsUpdateCache)) list.Add("تنظيف كاش التحديثات");
+        if (Actions.HasFlag(ScheduledActionFlags.CleanBrowserCaches)) list.Add("تنظيف الملفات المؤقتة للمتصفحات");
+        if (Actions.HasFlag(ScheduledActionFlags.CleanWindowsUpdateCache)) list.Add("تنظيف بقايا التحديثات");
         if (Actions.HasFlag(ScheduledActionFlags.EmptyRecycleBin)) list.Add("تفريغ سلة المحذوفات");
         if (Actions.HasFlag(ScheduledActionFlags.OptimizeRamLight)) list.Add("تحسين الرام السريع");
         if (Actions.HasFlag(ScheduledActionFlags.OptimizeRamDeep)) list.Add("تحسين الرام العميق");
-        if (Actions.HasFlag(ScheduledActionFlags.OptimizeDrives)) list.Add("تحسين الأقراص");
-        if (Actions.HasFlag(ScheduledActionFlags.FlushDns)) list.Add("تنظيف ذاكرة DNS");
+        if (Actions.HasFlag(ScheduledActionFlags.OptimizeDrives)) list.Add("تحسين سرعة الأقراص");
+        if (Actions.HasFlag(ScheduledActionFlags.FlushDns)) list.Add("إنعاش اتصال الإنترنت");
         return list.Count == 0 ? "لم يتم اختيار مهام" : string.Join(" + ", list);
     }
 

@@ -102,15 +102,15 @@ public sealed class SchedulerService
             return new OperationOutcome
             {
                 Success = true,
-                MessageAr = $"تم حفظ قاعدة الجدولة ({rule.Name}) محلياً (التسجيل في Windows Task Scheduler يتم على ويندوز)."
+                MessageAr = $"تم حفظ قاعدة الجدولة ({rule.Name}) محلياً (التسجيل التلقائي يتم على ويندوز)."
             };
         }
 
         var script = BuildRegisterTaskPowerShellScript(rule, executablePath);
         var res = await ProcessRunner.RunPowerShellAsync(script, cancellationToken, timeoutMs: 30_000);
         return res.Success
-            ? new OperationOutcome { Success = true, MessageAr = $"تمت مزامنة المهمة ({rule.Name}) مع مجدول مهام ويندوز بنجاح." }
-            : new OperationOutcome { Success = false, MessageAr = $"تعذر تسجيل المهمة ({rule.Name}) في مجدول مهام ويندوز.", TechnicalDetails = res.StandardError };
+            ? new OperationOutcome { Success = true, MessageAr = $"تم حفظ وجدولة المهمة ({rule.Name}) في ويندوز بنجاح." }
+            : new OperationOutcome { Success = false, MessageAr = $"تعذر جدولة المهمة ({rule.Name}) في ويندوز.", TechnicalDetails = res.StandardError };
     }
 
     public async Task<OperationOutcome> RemoveRuleFromWindowsAsync(
@@ -191,7 +191,7 @@ public sealed class SchedulerService
             {
                 var cleanRes = await _storageService.CleanCategoriesAsync(
                     categories, settings.ExcludedStorageFolders, cancellationToken: cancellationToken);
-                summaryParts.Add($"تنظيف التخزين: حُرر {ByteSizeFormatter.Format(cleanRes.FreedBytes)} ({cleanRes.DeletedFilesCount} ملف)");
+                summaryParts.Add($"تنظيف التخزين: تم تحرير {ByteSizeFormatter.Format(cleanRes.FreedBytes)} ({cleanRes.DeletedFilesCount} ملف)");
             }
 
             // 2. مهام تحسين الرام
@@ -207,7 +207,7 @@ public sealed class SchedulerService
                     FlushSystemFileCache = deep
                 }, settings.ExcludedRamProcesses, cancellationToken);
 
-                summaryParts.Add($"تحسين الرام: حُرر {ByteSizeFormatter.Format(ramRes.FreedBytes)}");
+                summaryParts.Add($"تحسين الرام: تم تحرير {ByteSizeFormatter.Format(ramRes.FreedBytes)}");
             }
 
             // 3. تحسين الأقراص
@@ -223,12 +223,12 @@ public sealed class SchedulerService
                 summaryParts.Add($"تحسين الأقراص: {okDrives} من {drives.Count} قرص");
             }
 
-            // 4. تنظيف ذاكرة DNS
+            // 4. إنعاش اتصال الإنترنت
             if (rule.Actions.HasFlag(ScheduledActionFlags.FlushDns))
             {
                 var maint = new SystemMaintenanceService();
                 var dnsRes = await maint.FlushDnsAsync(cancellationToken);
-                summaryParts.Add(dnsRes.Success ? "تنظيف DNS: تم بنجاح" : "تنظيف DNS: تعذر");
+                summaryParts.Add(dnsRes.Success ? "إنعاش اتصال الإنترنت: تم بنجاح" : "إنعاش اتصال الإنترنت: تعذر");
             }
 
             var fullSummary = summaryParts.Count > 0

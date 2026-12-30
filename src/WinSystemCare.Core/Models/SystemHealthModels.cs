@@ -30,10 +30,10 @@ public sealed class StartupEntryItem
     public StartupEntrySource Source { get; init; }
     public string SourceAr => Source switch
     {
-        StartupEntrySource.RegistryCurrentUserRun => "سجل المستخدم الحالي (Run)",
-        StartupEntrySource.RegistryLocalMachineRun => "سجل الجهاز (Run)",
-        StartupEntrySource.RegistryLocalMachineWow64Run => "سجل الجهاز (32-bit Run)",
-        StartupEntrySource.StartupFolderUser => "مجلد بدء تشغيل المستخدم",
+        StartupEntrySource.RegistryCurrentUserRun => "بدء تشغيل المستخدم",
+        StartupEntrySource.RegistryLocalMachineRun => "بدء تشغيل الجهاز",
+        StartupEntrySource.RegistryLocalMachineWow64Run => "بدء تشغيل الجهاز",
+        StartupEntrySource.StartupFolderUser => "مجلد بدء التشغيل للمستخدم",
         StartupEntrySource.StartupFolderCommon => "مجلد بدء التشغيل العام",
         _ => "بدء التشغيل"
     };

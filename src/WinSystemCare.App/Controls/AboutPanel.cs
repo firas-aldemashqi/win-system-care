@@ -95,7 +95,7 @@ public sealed class AboutPanel : UserControl
         uTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
         uTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
 
-        var editionAr = _isLightEdition ? "النسخة الخفيفة" : "النسخة الكاملة المستقلة";
+        var editionAr = _isLightEdition ? "النسخة الخفيفة" : "النسخة الكاملة";
         _versionStatusLabel = new Label
         {
             Text = $"الإصدار الحالي: {UpdateService.FormatVersion(_currentVersion)} ({editionAr}) — اضغط (التحقق من وجود تحديثات) للفحص الآن.",
@@ -107,13 +107,13 @@ public sealed class AboutPanel : UserControl
         var btnBar = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
         _btnCheckUpdates = NvdaHelper.CreateAccessibleButton(
             "التحقق من وجود تحديثات",
-            "فحص أحدث إصدار منشور على GitHub وعرض سجل التغييرات",
+            "البحث عن أحدث إصدار متاح وعرض ما الجديد فيه",
             async (_, _) => await CheckForUpdatesAsync(silentIfUpToDate: false),
             195);
 
         _btnInstallUpdate = NvdaHelper.CreateAccessibleButton(
             "تنزيل وتثبيت التحديث الآن",
-            "تنزيل التحديث مباشرة من داخل الأداة بدون متصفح والتحقق من SHA-256 ثم التثبيت",
+            "تنزيل التحديث وتثبيته مباشرة من داخل الأداة",
             async (_, _) => await DownloadAndInstallUpdateAsync(),
             210);
         _btnInstallUpdate.Enabled = false;
@@ -145,7 +145,7 @@ public sealed class AboutPanel : UserControl
         // 3. سجل التغييرات لآخر إصدار
         var changelogGroup = new GroupBox
         {
-            Text = "سجل التغييرات لآخر إصدار",
+            Text = "ما الجديد في آخر إصدار",
             Dock = DockStyle.Fill,
             Padding = new Padding(8)
         };
@@ -156,8 +156,8 @@ public sealed class AboutPanel : UserControl
             ScrollBars = ScrollBars.Vertical,
             Dock = DockStyle.Fill,
             BackColor = SystemColors.Window,
-            AccessibleName = "سجل التغييرات لآخر إصدار",
-            Text = "اضغط (التحقق من وجود تحديثات) لجلب سجل التغييرات لأحدث إصدار منشور."
+            AccessibleName = "ما الجديد في آخر إصدار",
+            Text = "اضغط (التحقق من وجود تحديثات) لعرض التغييرات والميزات الجديدة في أحدث إصدار."
         };
         changelogGroup.Controls.Add(_changelogBox);
         layout.Controls.Add(changelogGroup, 0, 3);
@@ -173,8 +173,8 @@ public sealed class AboutPanel : UserControl
         _btnCheckUpdates.Enabled = false;
         if (!silentIfUpToDate)
         {
-            _versionStatusLabel.Text = "جارٍ التحقق من وجود تحديثات من GitHub Releases...";
-            _statusCallback("جارٍ التحقق من وجود تحديثات...", false);
+            _versionStatusLabel.Text = "جارٍ البحث عن تحديثات جديدة...";
+            _statusCallback("جارٍ البحث عن تحديثات جديدة...", false);
         }
 
         try
@@ -192,10 +192,10 @@ public sealed class AboutPanel : UserControl
             }
 
             var datePart = result.PublishedAt.HasValue ? $" | تاريخ النشر: {result.PublishedAt.Value:yyyy-MM-dd}" : string.Empty;
-            var sizePart = result.AssetSizeBytes > 0 ? $" | حجم التحديث: {ByteSizeFormatter.Format(result.AssetSizeBytes)}" : string.Empty;
+            var sizePart = result.AssetSizeBytes > 0 ? $" | الحجم: {ByteSizeFormatter.Format(result.AssetSizeBytes)}" : string.Empty;
 
             _changelogBox.Text =
-                $"الإصدار: {result.ReleaseTitle} ({result.LatestTag}){datePart}{sizePart}{Environment.NewLine}" +
+                $"الإصدار: {result.ReleaseTitle}{datePart}{sizePart}{Environment.NewLine}" +
                 $"----------------------------------------{Environment.NewLine}" +
                 result.ReleaseNotes;
 
@@ -204,7 +204,7 @@ public sealed class AboutPanel : UserControl
 
             if (result.IsUpdateAvailable)
             {
-                var alertMsg = $"يتوفر إصدار جديد ({result.LatestTag})! افتح قسم «حول» لتنزيله وتثبيته مباشرة من داخل الأداة.";
+                var alertMsg = $"يتوفر إصدار جديد ({result.LatestTag})! افتح قسم «حول» لتنزيله وتثبيته مباشرة.";
                 _statusCallback(alertMsg, false);
             }
             else if (!silentIfUpToDate)
@@ -227,8 +227,8 @@ public sealed class AboutPanel : UserControl
             ? ByteSizeFormatter.Format(_latestResult.AssetSizeBytes)
             : "غير محدد";
 
-        if (!SafetyConfirmDialog.Confirm(this, $"تأكيد تنزيل وتثبيت التحديث {_latestResult.LatestTag}",
-            $"سيتم تنزيل الإصدار ({_latestResult.LatestTag}) مباشرة داخل الأداة (الملف: {_latestResult.AssetFileName}، الحجم: {sizeText}) والتحقق من سلامته عبر SHA-256، ثم إغلاق الأداة وتحديث الملف وإعادة تشغيلها تلقائياً.\n\nهل تريد المتابعة؟",
+        if (!SafetyConfirmDialog.Confirm(this, $"تأكيد التحديث إلى {_latestResult.LatestTag}",
+            $"سيتم تنزيل التحديث ({_latestResult.LatestTag}) بحجم ({sizeText}) مباشرة داخل الأداة، ثم إغلاق الأداة وتحديثها وإعادة فتحها تلقائياً.\n\nهل تريد المتابعة؟",
             "نعم، تنزيل وتثبيت التحديث"))
             return;
 

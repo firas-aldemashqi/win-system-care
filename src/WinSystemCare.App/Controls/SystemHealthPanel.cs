@@ -72,12 +72,12 @@ public sealed class SystemHealthPanel : UserControl, INavigableSection
 
         _hub.AddSubPage(
             "إصلاح النظام والشبكة",
-            "أدوات ويندوز الرسمية: تنظيف DNS، إعادة ضبط الشبكة، SFC /scannow، DISM، إنعاش Explorer، وإعادة تشغيل الصوت.",
+            "أدوات ويندوز الرسمية: إنعاش اتصال الإنترنت، إصلاح الشبكة، فحص وإصلاح ملفات ويندوز، إنعاش سطح المكتب، وإعادة تشغيل الصوت.",
             repairPanel);
 
         _hub.AddSubPage(
             "صحة الجهاز والبطارية والطاقة",
-            "فحص SMART للأقراص، تقرير صحة البطارية المفصّل، التبديل بين خطط الطاقة، وإدارة ملف الإسبات hiberfil.sys.",
+            "فحص صحة وسلامة الأقراص، تقرير صحة البطارية المفصّل، التبديل بين خطط الطاقة، وإدارة وضع الإسبات لتوفير المساحة.",
             hardwarePanel,
             async () =>
             {
@@ -111,12 +111,12 @@ public sealed class SystemHealthPanel : UserControl, INavigableSection
         list.Columns.Add("مستوى الأمان", 110);
         list.Columns.Add("الوظيفة والتأثير", 510);
 
-        AddRepairRow(list, "dns", "تنظيف ذاكرة DNS (Flush DNS)", SafetyLevel.Safe, "تحديث سجل أسماء النطاقات لحل بطء فتح المواقع وأخطاء الشبكة فوراً.");
-        AddRepairRow(list, "winsock", "إعادة ضبط الشبكة (Winsock & TCP/IP)", SafetyLevel.Caution, "إصلاح مشاكل اتصال الإنترنت المستعصية (يتطلب إعادة تشغيل الجهاز بعد التنفيذ).");
-        AddRepairRow(list, "sfc", "فحص وإصلاح ملفات النظام (SFC /scannow)", SafetyLevel.Safe, "فحص ملفات ويندوز الأصلية واستبدال التالف منها رسمياً (يستغرق عدة دقائق).");
-        AddRepairRow(list, "dism", "إصلاح صورة نظام ويندوز (DISM RestoreHealth)", SafetyLevel.Safe, "إصلاح مخزن صورة النظام الرسمي لحل أخطاء التحديثات وSFC (قد يستغرق 5 إلى 15 دقيقة).");
-        AddRepairRow(list, "explorer", "إنعاش مستكشف ويندوز (Explorer)", SafetyLevel.Caution, "إعادة تشغيل سطح المكتب وشريط المهام لحل التعليق دون إعادة تشغيل الجهاز.");
-        AddRepairRow(list, "audio", "إعادة تشغيل خدمة الصوت فوراً (Windows Audio)", SafetyLevel.Caution, "إنعاش خدمة الصوت لحل انقطاع الصوت المفاجئ (قد يتوقف صوت NVDA لثانية واحدة ثم يعود فوراً).");
+        AddRepairRow(list, "dns", "إنعاش وتنظيف اتصال الإنترنت", SafetyLevel.Safe, "تحديث ذاكرة عناوين المواقع لحل بطء فتح الصفحات ومشاكل التصفح البسيطة فوراً.");
+        AddRepairRow(list, "winsock", "إصلاح وإعادة ضبط إعدادات الشبكة", SafetyLevel.Caution, "إصلاح مشاكل انقطاع أو تعطل اتصال الإنترنت المستعصية (يُفضل إعادة تشغيل الجهاز بعد التنفيذ).");
+        AddRepairRow(list, "sfc", "فحص وإصلاح ملفات ويندوز التالفة", SafetyLevel.Safe, "فحص ملفات النظام الأصلية وإصلاح التالف منها تلقائياً بأداة ويندوز الرسمية (يستغرق عدة دقائق).");
+        AddRepairRow(list, "dism", "إصلاح النظام العميق (متقدم)", SafetyLevel.Safe, "إصلاح ملفات النظام الأساسية لحل أخطاء التحديثات والمشاكل المستعصية (قد يستغرق 5 إلى 15 دقيقة).");
+        AddRepairRow(list, "explorer", "إعادة تشغيل سطح المكتب وشريط المهام", SafetyLevel.Caution, "إنعاش واجهة ويندوز لحل تعليق شريط المهام أو المجلدات دون إعادة تشغيل الجهاز.");
+        AddRepairRow(list, "audio", "إصلاح وإعادة تشغيل الصوت فوراً", SafetyLevel.Caution, "إنعاش الصوت لحل انقطاعه المفاجئ (قد ينقطع صوت NVDA لثانية واحدة ثم يعود فوراً).");
 
         list.KeyDown += async (_, e) =>
         {
@@ -168,8 +168,8 @@ public sealed class SystemHealthPanel : UserControl, INavigableSection
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 116));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
 
-        // 1. صحة الأقراص (SMART)
-        var diskGroup = new GroupBox { Text = "صحة الأقراص الصلبة وSSD (فحص SMART)", Dock = DockStyle.Fill, Padding = new Padding(6) };
+        // 1. صحة الأقراص
+        var diskGroup = new GroupBox { Text = "صحة وسلامة الأقراص", Dock = DockStyle.Fill, Padding = new Padding(6) };
         var diskList = NvdaHelper.CreateAccessibleListView("جدول صحة الأقراص", "يعرض الحالة الصحية والنوع والحرارة ونسبة التآكل لكل قرص");
         diskList.Columns.Add("اسم القرص", 240);
         diskList.Columns.Add("النوع", 70);
@@ -194,7 +194,7 @@ public sealed class SystemHealthPanel : UserControl, INavigableSection
         batGroup.Controls.Add(batBox);
 
         // 3. خطط الطاقة وملف الإسبات
-        var powerGroup = new GroupBox { Text = "خطط الطاقة وإدارة ملف الإسبات (Hibernation)", Dock = DockStyle.Fill, Padding = new Padding(8) };
+        var powerGroup = new GroupBox { Text = "خطط الطاقة وإدارة وضع الإسبات", Dock = DockStyle.Fill, Padding = new Padding(8) };
         var pTable = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 3 };
         pTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130));
         pTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -208,9 +208,9 @@ public sealed class SystemHealthPanel : UserControl, INavigableSection
         pTable.Controls.Add(planCombo, 1, 0);
         pTable.Controls.Add(btnApplyPlan, 2, 0);
 
-        pTable.Controls.Add(new Label { Text = "ملف الإسبات:", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight }, 0, 1);
-        var hiberLabel = new Label { Text = "جارٍ فحص حالة ملف hiberfil.sys...", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight, AccessibleName = "حالة ملف الإسبات" };
-        var btnHiber = NvdaHelper.CreateAccessibleButton("تعطيل / تفعيل الإسبات", "تبديل حالة ملف الإسبات hiberfil.sys لتوفير مساحة القرص", async (_, _) => await ToggleHibernationAsync(), 195);
+        pTable.Controls.Add(new Label { Text = "وضع الإسبات:", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight }, 0, 1);
+        var hiberLabel = new Label { Text = "جارٍ فحص حالة وضع الإسبات...", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight, AccessibleName = "حالة وضع الإسبات" };
+        var btnHiber = NvdaHelper.CreateAccessibleButton("تعطيل / تفعيل الإسبات", "تعطيل أو تفعيل وضع الإسبات لتوفير مساحة على القرص", async (_, _) => await ToggleHibernationAsync(), 195);
         pTable.Controls.Add(hiberLabel, 1, 1);
         pTable.Controls.Add(btnHiber, 2, 1);
         powerGroup.Controls.Add(pTable);
@@ -283,52 +283,52 @@ public sealed class SystemHealthPanel : UserControl, INavigableSection
         switch (key)
         {
             case "dns":
-                _statusCallback("جارٍ تنظيف ذاكرة DNS...", false);
+                _statusCallback("جارٍ إنعاش وتنظيف اتصال الإنترنت...", false);
                 outcome = await _maintenanceService.FlushDnsAsync();
                 break;
 
             case "winsock":
                 if (!SafetyConfirmDialog.Confirm(this, "تأكيد إعادة ضبط الشبكة",
-                    "سيتم إعادة ضبط مقابس الشبكة (Winsock) وبروتوكول TCP/IP. قد يتطلب الأمر إعادة تشغيل الجهاز ليكتمل الإصلاح.\n\nهل تريد المتابعة؟",
+                    "سيتم إعادة ضبط إعدادات الشبكة والإنترنت في ويندوز لحل مشاكل الاتصال. قد يتطلب الأمر إعادة تشغيل الجهاز ليكتمل الإصلاح.\n\nهل تريد المتابعة؟",
                     "نعم، إعادة ضبط الشبكة"))
                     return;
-                _statusCallback("جارٍ إعادة ضبط الشبكة...", false);
+                _statusCallback("جارٍ إعادة ضبط إعدادات الشبكة...", false);
                 outcome = await _maintenanceService.ResetNetworkWinsockAsync();
                 break;
 
             case "sfc":
-                if (!SafetyConfirmDialog.Confirm(this, "تأكيد فحص ملفات النظام (SFC)",
-                    "سيبدأ فحص ملفات ويندوز الرسمية عبر (sfc /scannow). قد تستغرق العملية عدة دقائق وستظهر النتيجة هنا عند اكتمالها.",
+                if (!SafetyConfirmDialog.Confirm(this, "تأكيد فحص وإصلاح ملفات ويندوز",
+                    "سيبدأ فحص ملفات ويندوز الرسمية وإصلاح التالف منها تلقائياً. قد تستغرق العملية عدة دقائق وستظهر النتيجة هنا عند اكتمالها.",
                     "نعم، بدء الفحص"))
                     return;
-                _statusCallback("جارٍ فحص وإصلاح ملفات النظام (SFC /scannow)... يرجى الانتظار.", false);
+                _statusCallback("جارٍ فحص وإصلاح ملفات ويندوز... يرجى الانتظار.", false);
                 outcome = await _maintenanceService.RunSfcScanAsync();
                 break;
 
             case "dism":
-                if (!SafetyConfirmDialog.Confirm(this, "تأكيد إصلاح صورة النظام (DISM)",
-                    "سيبدأ تشغيل أداة مايكروسوفت الرسمية (DISM /RestoreHealth). قد يستغرق التنفيذ 5 إلى 15 دقيقة حسب الجهاز واتصال الإنترنت.",
+                if (!SafetyConfirmDialog.Confirm(this, "تأكيد الإصلاح العميق للنظام",
+                    "سيبدأ تشغيل أداة مايكروسوفت الرسمية لإصلاح ملفات النظام الأساسية. قد يستغرق التنفيذ 5 إلى 15 دقيقة حسب الجهاز واتصال الإنترنت.",
                     "نعم، بدء الإصلاح"))
                     return;
-                _statusCallback("جارٍ إصلاح صورة نظام ويندوز (DISM)... يرجى الانتظار.", false);
+                _statusCallback("جارٍ تنفيذ الإصلاح العميق للنظام... يرجى الانتظار.", false);
                 outcome = await _maintenanceService.RunDismRestoreHealthAsync();
                 break;
 
             case "explorer":
-                if (!SafetyConfirmDialog.Confirm(this, "تأكيد إنعاش مستكشف ويندوز",
+                if (!SafetyConfirmDialog.Confirm(this, "تأكيد إعادة تشغيل سطح المكتب وشريط المهام",
                     "سيختفي سطح المكتب وشريط المهام لثانية واحدة ثم يعودان للعمل تلقائياً. هل تريد المتابعة؟",
-                    "نعم، إعادة تشغيل Explorer"))
+                    "نعم، إعادة التشغيل"))
                     return;
-                _statusCallback("جارٍ إعادة تشغيل مستكشف ويندوز...", false);
+                _statusCallback("جارٍ إعادة تشغيل سطح المكتب وشريط المهام...", false);
                 outcome = await _maintenanceService.RestartExplorerAsync();
                 break;
 
             case "audio":
-                if (!SafetyConfirmDialog.Confirm(this, "تأكيد إعادة تشغيل خدمة الصوت",
-                    "سيتم إعادة تشغيل خدمة Windows Audio فوراً؛ قد ينقطع صوت NVDA لثانية واحدة ثم يعود تلقائياً. هل تريد المتابعة؟",
+                if (!SafetyConfirmDialog.Confirm(this, "تأكيد إعادة تشغيل الصوت",
+                    "سيتم إعادة تشغيل الصوت في ويندوز فوراً؛ قد ينقطع صوت NVDA لثانية واحدة ثم يعود تلقائياً. هل تريد المتابعة؟",
                     "نعم، إعادة تشغيل الصوت"))
                     return;
-                _statusCallback("جارٍ إعادة تشغيل خدمة الصوت...", false);
+                _statusCallback("جارٍ إعادة تشغيل الصوت...", false);
                 outcome = await _maintenanceService.RestartWindowsAudioAsync();
                 break;
 
@@ -338,7 +338,7 @@ public sealed class SystemHealthPanel : UserControl, INavigableSection
 
         var toolTitle = _repairToolsList.SelectedItems[0].Text;
         _repairOutputBox.Text = $"[{DateTime.Now:HH:mm:ss}] {toolTitle}{Environment.NewLine}{outcome.MessageAr}" +
-            (string.IsNullOrWhiteSpace(outcome.TechnicalDetails) ? string.Empty : $"{Environment.NewLine}{Environment.NewLine}التفاصيل التقنية:{Environment.NewLine}{outcome.TechnicalDetails}");
+            (string.IsNullOrWhiteSpace(outcome.TechnicalDetails) ? string.Empty : $"{Environment.NewLine}{Environment.NewLine}تفاصيل إضافية:{Environment.NewLine}{outcome.TechnicalDetails}");
 
         _logger.Append("صيانة النظام", toolTitle, outcome.Success, outcome.MessageAr);
         _statusCallback(outcome.MessageAr, !outcome.Success);
@@ -381,7 +381,7 @@ public sealed class SystemHealthPanel : UserControl, INavigableSection
 
         (_hibernationEnabled, _hibernationBytes) = _healthService.GetHibernationStatus();
         _hibernationLabel.Text = _hibernationEnabled
-            ? $"مفعّل — يحجز حالياً {ByteSizeFormatter.Format(_hibernationBytes)} من قرص النظام (hiberfil.sys)."
+            ? $"مفعّل — يحجز حالياً {ByteSizeFormatter.Format(_hibernationBytes)} من قرص النظام."
             : "معطّل — لا يحجز مساحة على القرص حالياً.";
         _btnToggleHibernation.Text = _hibernationEnabled ? "تعطيل الإسبات وتوفير المساحة" : "تفعيل وضع الإسبات";
 
@@ -408,16 +408,16 @@ public sealed class SystemHealthPanel : UserControl, INavigableSection
     private async Task ToggleHibernationAsync()
     {
         bool targetEnable = !_hibernationEnabled;
-        var title = targetEnable ? "تأكيد تفعيل وضع الإسبات" : "تأكيد تعطيل ملف الإسبات وتوفير المساحة";
+        var title = targetEnable ? "تأكيد تفعيل وضع الإسبات" : "تأكيد تعطيل وضع الإسبات وتوفير المساحة";
         var msg = targetEnable
-            ? "سيتم تفعيل وضع الإسبات (Hibernate) وإنشاء ملف hiberfil.sys على قرص النظام (يستهلك عدة جيجابايت)."
-            : $"سيتم تعطيل وضع الإسبات وحذف ملف hiberfil.sys مما يوفر نحو {ByteSizeFormatter.Format(_hibernationBytes)} من مساحة قرص النظام.\n\nملاحظة: سيوقف ذلك ميزة «بدء التشغيل السريع Fast Startup» وخيار «الإسبات» فقط (ولن يؤثر على وضع السكون Sleep أو إيقاف التشغيل العادي).";
+            ? "سيتم تفعيل وضع الإسبات، مما يحجز عدة جيجابايت من مساحة قرص النظام."
+            : $"سيتم تعطيل وضع الإسبات وحذف ملفه مما يوفر نحو {ByteSizeFormatter.Format(_hibernationBytes)} من مساحة قرص النظام.\n\nملاحظة: سيوقف ذلك ميزة «بدء التشغيل السريع» وخيار «الإسبات» فقط (ولن يؤثر على وضع السكون أو إيقاف التشغيل العادي).";
 
         if (!SafetyConfirmDialog.Confirm(this, title, msg, targetEnable ? "نعم، تفعيل الإسبات" : "نعم، تعطيل وتوفير المساحة"))
             return;
 
         var res = await _healthService.SetHibernationAsync(targetEnable);
-        _logger.Append("الطاقة", targetEnable ? "تفعيل الإسبات" : "تعطيل ملف الإسبات", res.Success, res.MessageAr);
+        _logger.Append("الطاقة", targetEnable ? "تفعيل الإسبات" : "تعطيل وضع الإسبات", res.Success, res.MessageAr);
         await RefreshHardwareAndPowerAsync(announce: false);
         _statusCallback(res.MessageAr, !res.Success);
     }

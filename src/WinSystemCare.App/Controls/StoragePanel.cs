@@ -93,32 +93,32 @@ public sealed class StoragePanel : UserControl, INavigableSection
 
         _hub.AddSubPage(
             "تنظيف التخزين",
-            "فحص وحذف الملفات المؤقتة، كاش المتصفحات، تحديثات ويندوز، WinSxS، ومجلد Windows.old بتحكم كامل.",
+            "فحص وحذف الملفات المؤقتة وملفات المتصفحات ومخلّفات التحديثات والنسخ القديمة من ويندوز بتحكم كامل.",
             cleanPanel);
 
         _hub.AddSubPage(
-            "محلل حجم المجلدات",
-            "حساب أحجام المجلدات الفرعية وترتيبها من الأكبر للأصغر مع الدخول للمجلدات بـ Enter لمعرفة أين تذهب المساحة.",
+            "معرفة أكثر المجلدات استهلاكاً للمساحة",
+            "حساب أحجام المجلدات وترتيبها من الأكبر للأصغر مع الدخول لأي مجلد بـ Enter لمعرفة أين تذهب المساحة.",
             analyzerPanel);
 
         _hub.AddSubPage(
             "الباحث عن الملفات الكبيرة",
-            "العثور على أكبر الملفات داخل أي مجلد حسب الحد الأدنى للحجم وحذفها بأمان.",
+            "العثور على أكبر الملفات داخل أي مجلد حسب الحجم الذي تحدده وحذف غير المرغوب فيه بأمان.",
             largePanel);
 
         _hub.AddSubPage(
             "كاشف الملفات المكررة",
-            "مقارنة الملفات بدقة SHA-256 لاكتشاف النسخ المكررة الزائدة وحذفها مع إبقاء النسخة الأصلية.",
+            "البحث الدقيق عن الملفات المتطابقة والمكررة وحذف النسخ الزائدة مع إبقاء النسخة الأصلية.",
             dupPanel);
 
         _hub.AddSubPage(
             "تنظيف المجلدات الفارغة",
-            "البحث عن المجلدات الفارغة داخل أي مسار وإزالتها لتنظيم القرص.",
+            "البحث عن المجلدات الفارغة داخل أي مسار وإزالتها لترتيب القرص.",
             emptyPanel);
 
         _hub.AddSubPage(
-            "تحسين الأقراص والاستثناءات",
-            "تحسين TRIM لأقراص SSD وإلغاء التجزئة لـ HDD، وإدارة قائمة المجلدات المستثناة نهائياً.",
+            "تحسين سرعة الأقراص والاستثناءات",
+            "تحسين سرعة الأقراص تلقائياً حسب نوع كل قرص، وإدارة قائمة المجلدات التي لا تريد فحصها أبداً.",
             drivesPanel,
             RefreshDrivesAsync);
 
@@ -232,7 +232,7 @@ public sealed class StoragePanel : UserControl, INavigableSection
         top.Controls.Add(new Label { Text = "أكبر من (كيلوبايت):", AutoSize = true, Margin = new Padding(6, 8, 4, 4) });
         var minKb = new NumericUpDown { Minimum = 1, Maximum = 1000000, Value = 100, Width = 85, AccessibleName = "الحد الأدنى لحجم الملف المكرر بالكيلوبايت" };
         top.Controls.Add(minKb);
-        top.Controls.Add(NvdaHelper.CreateAccessibleButton("فحص المكررات", "مقارنة الملفات بدقة SHA-256 لاكتشاف المكررات", async (_, _) => await FindDuplicatesAsync(), 130));
+        top.Controls.Add(NvdaHelper.CreateAccessibleButton("فحص المكررات", "البحث الدقيق عن الملفات المتطابقة والمكررة", async (_, _) => await FindDuplicatesAsync(), 130));
 
         var list = NvdaHelper.CreateAccessibleListView(
             "قائمة الملفات المكررة",
@@ -294,7 +294,7 @@ public sealed class StoragePanel : UserControl, INavigableSection
         split.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
 
         // الأقراص
-        var driveGroup = new GroupBox { Text = "تحسين الأقراص الذكي (TRIM لأقراص SSD وإلغاء التجزئة لـ HDD)", Dock = DockStyle.Fill, Padding = new Padding(8) };
+        var driveGroup = new GroupBox { Text = "تحسين سرعة الأقراص تلقائياً حسب نوع كل قرص", Dock = DockStyle.Fill, Padding = new Padding(8) };
         var dLayout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
         dLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         dLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -309,7 +309,7 @@ public sealed class StoragePanel : UserControl, INavigableSection
 
         var dBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
         dBar.Controls.Add(NvdaHelper.CreateAccessibleButton("تحديث الأقراص", "إعادة قراءة قائمة الأقراص", async (_, _) => await RefreshDrivesAsync(), 140));
-        dBar.Controls.Add(NvdaHelper.CreateAccessibleButton("تحسين القرص المحدد", "تنفيذ TRIM لـ SSD أو Defrag لـ HDD تلقائياً", async (_, _) => await OptimizeSelectedDriveAsync(), 180));
+        dBar.Controls.Add(NvdaHelper.CreateAccessibleButton("تحسين القرص المحدد", "تحسين سرعة وأداء القرص المختار بالطريقة المناسبة لنوعه تلقائياً", async (_, _) => await OptimizeSelectedDriveAsync(), 180));
 
         dLayout.Controls.Add(drivesList, 0, 0);
         dLayout.Controls.Add(dBar, 0, 1);
@@ -520,7 +520,7 @@ public sealed class StoragePanel : UserControl, INavigableSection
         }
 
         long minBytes = (long)_dupMinKbNum.Value * 1024L;
-        _statusCallback("جارٍ فحص الملفات المكررة عبر بصمة SHA-256...", false);
+        _statusCallback("جارٍ البحث الدقيق عن الملفات المكررة...", false);
         var groups = await _storageService.FindDuplicateFilesAsync(folder, minBytes, _settings.ExcludedStorageFolders);
 
         _dupFilesList.BeginUpdate();

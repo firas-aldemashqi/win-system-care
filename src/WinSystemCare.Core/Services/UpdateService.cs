@@ -240,12 +240,12 @@ public sealed class UpdateService
                     if (!actualHash.Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
                     {
                         TryDeleteFile(tempExe);
-                        return (false, null, "فشل التحقق الأمني (SHA-256) من ملف التحديث المحمّل؛ تم إلغاء التحديث لحمايتك.");
+                        return (false, null, "تعذر التأكد من سلامة ملف التحديث المحمّل؛ تم إلغاء التحديث تلقائياً لحمايتك.");
                     }
                 }
             }
 
-            return (true, tempExe, "تم تنزيل التحديث والتحقق من سلامته بنجاح.");
+            return (true, tempExe, "تم تنزيل التحديث بنجاح وهو جاهز للتثبيت.");
         }
         catch (OperationCanceledException)
         {

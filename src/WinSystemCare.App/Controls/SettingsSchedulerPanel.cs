@@ -74,19 +74,19 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
 
         _hub.AddSubPage(
             "المجدول التلقائي للمهام",
-            "إنشاء وتعديل وجدولة مهام الصيانة لتعمل تلقائياً عبر Windows Task Scheduler حتى بعد إغلاق النافذة.",
+            "تحديد مواعيد تلقائية لمهام الصيانة والتنظيف لتعمل من تلقاء نفسها حتى بعد إغلاق النافذة.",
             schedPanel,
             () => { RefreshRulesList(); return Task.CompletedTask; });
 
         _hub.AddSubPage(
             "الإعدادات العامة والرام التلقائي",
-            "تفضيلات علبة النظام، بدء التشغيل، الاختصار العالمي Ctrl+Alt+M، التنظيف التلقائي للرام، وتصدير/استيراد الإعدادات.",
+            "خيارات التشغيل في الخلفية، بدء التشغيل مع ويندوز، الاختصار السريع Ctrl+Alt+M، التنظيف التلقائي للرام، والنسخ الاحتياطي للإعدادات.",
             generalPanel,
             () => { LoadGeneralSettingsIntoControls(); return Task.CompletedTask; });
 
         _hub.AddSubPage(
             "سجل التنفيذ",
-            "عرض سجل جميع عمليات الصيانة والتنظيف اليدوية والمجدولة وتفاصيل نتائجها.",
+            "عرض سجل جميع عمليات الصيانة والتنظيف اليدوية والمجدولة ونتائجها.",
             logPanel,
             () => { RefreshLogList(); return Task.CompletedTask; });
 
@@ -179,13 +179,13 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
             AccessibleName = "قائمة الإعدادات العامة",
             AccessibleDescription = "استخدم الأسهم ومفتاح المسافة لتفعيل أو تعطيل كل إعداد ثم اضغط حفظ جميع الإعدادات"
         };
-        optionsList.Items.Add("تصغير التطبيق إلى علبة النظام (System Tray) عند إغلاق النافذة لمتابعة المراقبة بالخلفية", false);
+        optionsList.Items.Add("إبقاء الأداة تعمل في الخلفية بجوار الساعة عند إغلاق النافذة", false);
         optionsList.Items.Add("تشغيل الأداة تلقائياً في الخلفية عند بدء تشغيل ويندوز", false);
         optionsList.Items.Add("إنشاء نقطة استعادة للنظام تلقائياً قبل حذف التطبيقات أو تعديل الخدمات (موصى به)", false);
         optionsList.Items.Add("نقل الملفات الكبيرة والمكررة المحذوفة إلى سلة المحذوفات بدلاً من الحذف النهائي", false);
-        optionsList.Items.Add("تفعيل التحسين التلقائي الذكي للرام عند تجاوز النسبة المحددة أدناه", false);
+        optionsList.Items.Add("تفعيل التحسين التلقائي للرام عند تجاوز النسبة المحددة أدناه", false);
         optionsList.Items.Add("إعلان نتيجة التنظيف التلقائي للرام صوتياً عبر NVDA (معطّل افتراضياً منعاً للمقاطعة)", false);
-        optionsList.Items.Add("تفعيل الاختصار العالمي (Ctrl+Alt+M) لتنظيف الرام السريع من أي مكان حتى أثناء التصغير", false);
+        optionsList.Items.Add("تفعيل الاختصار السريع (Ctrl+Alt+M) لتنظيف الرام من أي مكان حتى أثناء التصغير", false);
         optionsList.Items.Add("البحث التلقائي عن التحديثات عند كل تشغيل للأداة", false);
         optionsList.ItemCheck += (_, e) =>
         {
@@ -253,15 +253,15 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
             async (_, _) => await SaveGeneralSettingsAsync(),
             175));
         footer.Controls.Add(NvdaHelper.CreateAccessibleButton(
-            "تصدير الإعدادات...",
-            "حفظ نسخة احتياطية من إعدادات الأداة والمجدول وقوائم الاستثناءات كملف JSON",
+            "حفظ نسخة احتياطية...",
+            "حفظ نسخة احتياطية من إعدادات الأداة والمجدول وقوائم الاستثناءات في ملف",
             (_, _) => ExportSettings(),
-            165));
+            175));
         footer.Controls.Add(NvdaHelper.CreateAccessibleButton(
-            "استيراد الإعدادات...",
-            "استعادة إعدادات الأداة وجداول الصيانة من ملف JSON محفوظ سابقاً",
+            "استعادة نسخة احتياطية...",
+            "استعادة إعدادات الأداة وجداول الصيانة من ملف محفوظ سابقاً",
             (_, _) => ImportSettings(),
-            170));
+            185));
 
         layout.Controls.Add(optionsGroup, 0, 0);
         layout.Controls.Add(ramValuesGroup, 0, 1);
@@ -361,7 +361,7 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
         int active = _settings.ScheduledRules.Count(r => r.IsEnabled);
         _rulesSummaryLabel.Text = total == 0
             ? "لا توجد مهام مجدولة حالياً — اضغط (إضافة مهمة مجدولة...) لإنشاء أول مهمة تلقائية."
-            : $"عدد المهام المجدولة: {total} (المفعّلة: {active}) — تُسجَّل تلقائياً في Windows Task Scheduler.";
+            : $"عدد المهام المجدولة: {total} (المفعّلة: {active}) — تعمل تلقائياً في مواعيدها عبر ويندوز.";
 
         UpdateRuleButtons();
     }
@@ -513,7 +513,7 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
 
         _settingsStore.Save(_settings);
         _onGlobalHotkeyChanged?.Invoke(_settings.GlobalRamHotkeyEnabled);
-        _logger.Append("الإعدادات", "حفظ الإعدادات العامة", true, "تم حفظ تفضيلات الأداة وإعدادات الرام التلقائي والاختصار العالمي.");
+        _logger.Append("الإعدادات", "حفظ الإعدادات العامة", true, "تم حفظ تفضيلات الأداة وإعدادات الرام التلقائي والاختصار السريع.");
         RefreshLogList();
 
         if (startupChanged)
@@ -531,8 +531,8 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
     {
         using var dlg = new SaveFileDialog
         {
-            Title = "تصدير إعدادات أداة صيانة النظام",
-            Filter = "ملف إعدادات JSON (*.json)|*.json",
+            Title = "حفظ نسخة احتياطية لإعدادات أداة صيانة النظام",
+            Filter = "ملف نسخة احتياطية للإعدادات (*.json)|*.json",
             FileName = $"WinSystemCare-Backup-{DateTime.Now:yyyy-MM-dd}.json"
         };
 
@@ -542,13 +542,13 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
         try
         {
             _settingsStore.ExportToFile(_settings, dlg.FileName);
-            _logger.Append("الإعدادات", "تصدير الإعدادات", true, $"تم التصدير إلى: {dlg.FileName}");
+            _logger.Append("الإعدادات", "حفظ نسخة احتياطية", true, $"تم الحفظ في: {dlg.FileName}");
             RefreshLogList();
-            _statusCallback("تم تصدير جميع الإعدادات وجداول الصيانة وقوائم الاستثناءات بنجاح.", false);
+            _statusCallback("تم حفظ نسخة احتياطية من جميع الإعدادات وجداول الصيانة وقوائم الاستثناءات بنجاح.", false);
         }
         catch (Exception ex)
         {
-            _statusCallback($"تعذر تصدير الإعدادات: {ex.Message}", true);
+            _statusCallback($"تعذر حفظ النسخة الاحتياطية: {ex.Message}", true);
         }
     }
 
@@ -556,8 +556,8 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
     {
         using var dlg = new OpenFileDialog
         {
-            Title = "استيراد إعدادات أداة صيانة النظام",
-            Filter = "ملف إعدادات JSON (*.json)|*.json"
+            Title = "استعادة نسخة احتياطية لإعدادات أداة صيانة النظام",
+            Filter = "ملف نسخة احتياطية للإعدادات (*.json)|*.json"
         };
 
         if (dlg.ShowDialog(this) != DialogResult.OK)

@@ -412,8 +412,8 @@ public sealed class HardwareHealthService
             {
                 Success = true,
                 MessageAr = enable
-                    ? "تم تفعيل وضع الإسبات وإنشاء ملف hiberfil.sys."
-                    : "تم تعطيل وضع الإسبات وحذف ملف hiberfil.sys بنجاح لتوفير مساحة القرص."
+                    ? "تم تفعيل وضع الإسبات بنجاح."
+                    : "تم تعطيل وضع الإسبات وحذف ملفه بنجاح لتوفير مساحة على القرص."
             }
             : new OperationOutcome
             {

@@ -21,9 +21,9 @@ public sealed class StorageService
             new()
             {
                 Id = StorageCategoryId.UserTemp,
-                GroupNameAr = "ملفات النظام المؤقتة",
-                DisplayNameAr = "ملفات المستخدم المؤقتة (%TEMP%)",
-                DescriptionAr = "ملفات مؤقتة تنشئها البرامج ويمكن حذفها بأمان.",
+                GroupNameAr = "الملفات المؤقتة",
+                DisplayNameAr = "الملفات المؤقتة للمستخدم",
+                DescriptionAr = "ملفات مؤقتة تنشئها البرامج أثناء العمل ويمكن حذفها بأمان.",
                 Safety = SafetyLevel.Safe,
                 SelectedByDefault = true,
                 TargetPaths = [Path.GetTempPath()]
@@ -31,9 +31,9 @@ public sealed class StorageService
             new()
             {
                 Id = StorageCategoryId.WindowsTemp,
-                GroupNameAr = "ملفات النظام المؤقتة",
-                DisplayNameAr = "ملفات ويندوز المؤقتة (Windows\\Temp)",
-                DescriptionAr = "ملفات مؤقتة مخزنة في مجلد النظام.",
+                GroupNameAr = "الملفات المؤقتة",
+                DisplayNameAr = "الملفات المؤقتة للنظام",
+                DescriptionAr = "ملفات مؤقتة مخزّنة في مجلد ويندوز.",
                 Safety = SafetyLevel.Safe,
                 SelectedByDefault = true,
                 TargetPaths = [Path.Combine(windowsDir, "Temp")]
@@ -41,9 +41,9 @@ public sealed class StorageService
             new()
             {
                 Id = StorageCategoryId.WindowsErrorReports,
-                GroupNameAr = "ملفات النظام المؤقتة",
-                DisplayNameAr = "تقارير أخطاء ويندوز (WER)",
-                DescriptionAr = "سجلات تقارير الأعطال القديمة.",
+                GroupNameAr = "الملفات المؤقتة",
+                DisplayNameAr = "تقارير أخطاء ويندوز القديمة",
+                DescriptionAr = "سجلات الأعطال القديمة غير المستخدمة.",
                 Safety = SafetyLevel.Safe,
                 SelectedByDefault = true,
                 TargetPaths =
@@ -56,9 +56,9 @@ public sealed class StorageService
             new()
             {
                 Id = StorageCategoryId.CrashDumps,
-                GroupNameAr = "ملفات النظام المؤقتة",
-                DisplayNameAr = "ملفات تفريغ الأعطال (Crash Dumps)",
-                DescriptionAr = "ملفات ضخمة تُحفظ عند تعطل البرامج أو النظام.",
+                GroupNameAr = "الملفات المؤقتة",
+                DisplayNameAr = "ملفات الأعطال القديمة",
+                DescriptionAr = "ملفات كبيرة تُحفظ عند توقف برنامج أو تعطل النظام.",
                 Safety = SafetyLevel.Safe,
                 SelectedByDefault = true,
                 TargetPaths =
@@ -70,9 +70,9 @@ public sealed class StorageService
             new()
             {
                 Id = StorageCategoryId.WindowsUpdateCache,
-                GroupNameAr = "تحديثات ومكونات ويندوز",
-                DisplayNameAr = "ذاكرة تخزين تحديثات ويندوز (SoftwareDistribution)",
-                DescriptionAr = "ملفات التحديثات المحمّلة سابقاً بعد تثبيتها.",
+                GroupNameAr = "بقايا تحديثات ويندوز",
+                DisplayNameAr = "ملفات تحديثات ويندوز المحمّلة سابقاً",
+                DescriptionAr = "ملفات تحديثات قديمة لم تعد هناك حاجة للاحتفاظ بها بعد التثبيت.",
                 Safety = SafetyLevel.Safe,
                 SelectedByDefault = true,
                 TargetPaths = [Path.Combine(windowsDir, "SoftwareDistribution", "Download")]
@@ -80,9 +80,9 @@ public sealed class StorageService
             new()
             {
                 Id = StorageCategoryId.DeliveryOptimization,
-                GroupNameAr = "تحديثات ومكونات ويندوز",
-                DisplayNameAr = "ملفات تحسين التسليم (Delivery Optimization)",
-                DescriptionAr = "نسخ مؤقتة من تحديثات ويندوز والمتجر.",
+                GroupNameAr = "بقايا تحديثات ويندوز",
+                DisplayNameAr = "الملفات المؤقتة لتنزيل التحديثات",
+                DescriptionAr = "نسخ مؤقتة يستخدمها ويندوز أثناء تنزيل التحديثات.",
                 Safety = SafetyLevel.Safe,
                 SelectedByDefault = true,
                 TargetPaths = [Path.Combine(windowsDir, "ServiceProfiles", "NetworkService", "AppData", "Local", "Microsoft", "Windows", "DeliveryOptimization", "Cache")]
@@ -90,22 +90,22 @@ public sealed class StorageService
             new()
             {
                 Id = StorageCategoryId.WinSxSComponentCleanup,
-                GroupNameAr = "تحديثات ومكونات ويندوز",
-                DisplayNameAr = "تنظيف مخزن مكونات ويندوز (WinSxS / DISM)",
-                DescriptionAr = "يزيل النسخ القديمة من مكونات التحديثات عبر أداة DISM الرسمية (قد يستغرق عدة دقائق).",
+                GroupNameAr = "بقايا تحديثات ويندوز",
+                DisplayNameAr = "تنظيف ملفات التحديثات القديمة العميق (متقدم)",
+                DescriptionAr = "يزيل النسخ القديمة من التحديثات بأداة ويندوز الرسمية (قد يستغرق عدة دقائق).",
                 Safety = SafetyLevel.Caution,
-                CautionNoteAr = "تنظيف WinSxS آمن رسمياً لكنه قد يستغرق عدة دقائق ويمنع إلغاء تثبيت بعض التحديثات القديمة.",
+                CautionNoteAr = "هذا التنظيف آمن لكنه قد يستغرق عدة دقائق ولن تتمكن بعده من التراجع عن بعض التحديثات القديمة.",
                 SelectedByDefault = false,
                 IsCommandBased = true
             },
             new()
             {
                 Id = StorageCategoryId.WindowsOldUpgrade,
-                GroupNameAr = "تحديثات ومكونات ويندوز",
-                DisplayNameAr = "مجلد الترقية القديم (Windows.old)",
-                DescriptionAr = "نسخة ويندوز السابقة بعد الترقية الكبرى (قد تستهلك 15 إلى 25 جيجابايت).",
+                GroupNameAr = "بقايا تحديثات ويندوز",
+                DisplayNameAr = "نسخة ويندوز السابقة بعد الترقية (Windows.old)",
+                DescriptionAr = "نسخة قديمة يحتفظ بها ويندوز بعد الترقية الكبرى وقد تستهلك مساحة كبيرة.",
                 Safety = SafetyLevel.Caution,
-                CautionNoteAr = "حذف مجلد Windows.old يمنع التراجع إلى إصدار ويندوز السابق؛ تأكد أن نظامك الحالي مستقر تماماً.",
+                CautionNoteAr = "حذف هذه النسخة يمنع العودة لإصدار ويندوز السابق؛ تأكد أن جهازك يعمل بشكل ممتاز الآن.",
                 SelectedByDefault = false,
                 TargetPaths = [Path.Combine(Path.GetPathRoot(windowsDir) ?? @"C:\", "Windows.old")]
             },
@@ -113,8 +113,8 @@ public sealed class StorageService
             {
                 Id = StorageCategoryId.ThumbnailsCache,
                 GroupNameAr = "عناصر إضافية",
-                DisplayNameAr = "ذاكرة الصور المصغرة (Thumbnails)",
-                DescriptionAr = "يعيد ويندوز إنشاءها تلقائياً عند الحاجة.",
+                DisplayNameAr = "الصور المصغرة المؤقتة للملفات",
+                DescriptionAr = "يعيد ويندوز إنشاءها تلقائياً عند فتح المجلدات.",
                 Safety = SafetyLevel.Safe,
                 SelectedByDefault = true,
                 TargetPaths = [Path.Combine(localAppData, "Microsoft", "Windows", "Explorer")]
@@ -123,8 +123,8 @@ public sealed class StorageService
             {
                 Id = StorageCategoryId.DirectXShaderCache,
                 GroupNameAr = "عناصر إضافية",
-                DisplayNameAr = "ذاكرة DirectX Shader Cache",
-                DescriptionAr = "ملفات رسوميات مؤقتة مخزنة بواسطة بطاقة الشاشة.",
+                DisplayNameAr = "الملفات المؤقتة للرسوميات",
+                DescriptionAr = "ملفات عرض مؤقتة تُحفظ لتسريع الرسوميات ويعاد إنشاؤها تلقائياً.",
                 Safety = SafetyLevel.Safe,
                 SelectedByDefault = false,
                 TargetPaths = [Path.Combine(localAppData, "D3DSCache")]
@@ -133,7 +133,7 @@ public sealed class StorageService
             {
                 Id = StorageCategoryId.RecycleBin,
                 GroupNameAr = "عناصر إضافية",
-                DisplayNameAr = "سلة المحذوفات (Recycle Bin)",
+                DisplayNameAr = "سلة المحذوفات",
                 DescriptionAr = "تفريغ جميع الملفات الموجودة في سلة المحذوفات نهائياً.",
                 Safety = SafetyLevel.Caution,
                 CautionNoteAr = "سيتم حذف محتويات سلة المحذوفات نهائياً ولن تتمكن من استعادتها منها.",
@@ -143,9 +143,9 @@ public sealed class StorageService
             new()
             {
                 Id = StorageCategoryId.EdgeCache,
-                GroupNameAr = "المتصفحات (الكاش فقط)",
-                DisplayNameAr = "كاش متصفح Microsoft Edge",
-                DescriptionAr = "ملفات التخزين المؤقت فقط دون المساس بكلمات المرور أو المفضلة.",
+                GroupNameAr = "الملفات المؤقتة للمتصفحات",
+                DisplayNameAr = "الملفات المؤقتة لمتصفح Edge",
+                DescriptionAr = "ملفات تصفح مؤقتة فقط دون حذف كلمات المرور أو المفضلة.",
                 Safety = SafetyLevel.Safe,
                 SelectedByDefault = true,
                 TargetPaths =
@@ -157,9 +157,9 @@ public sealed class StorageService
             new()
             {
                 Id = StorageCategoryId.ChromeCache,
-                GroupNameAr = "المتصفحات (الكاش فقط)",
-                DisplayNameAr = "كاش متصفح Google Chrome",
-                DescriptionAr = "ملفات التخزين المؤقت فقط دون المساس بكلمات المرور أو الجلسات.",
+                GroupNameAr = "الملفات المؤقتة للمتصفحات",
+                DisplayNameAr = "الملفات المؤقتة لمتصفح Chrome",
+                DescriptionAr = "ملفات تصفح مؤقتة فقط دون حذف كلمات المرور أو حساباتك.",
                 Safety = SafetyLevel.Safe,
                 SelectedByDefault = true,
                 TargetPaths =
@@ -171,9 +171,9 @@ public sealed class StorageService
             new()
             {
                 Id = StorageCategoryId.BraveCache,
-                GroupNameAr = "المتصفحات (الكاش فقط)",
-                DisplayNameAr = "كاش متصفح Brave",
-                DescriptionAr = "ملفات التخزين المؤقت فقط دون المساس ببياناتك.",
+                GroupNameAr = "الملفات المؤقتة للمتصفحات",
+                DisplayNameAr = "الملفات المؤقتة لمتصفح Brave",
+                DescriptionAr = "ملفات تصفح مؤقتة فقط دون حذف بياناتك.",
                 Safety = SafetyLevel.Safe,
                 SelectedByDefault = true,
                 TargetPaths =
@@ -185,9 +185,9 @@ public sealed class StorageService
             new()
             {
                 Id = StorageCategoryId.FirefoxCache,
-                GroupNameAr = "المتصفحات (الكاش فقط)",
-                DisplayNameAr = "كاش متصفح Mozilla Firefox",
-                DescriptionAr = "ملفات الكاش المؤقتة لملفات تعريف Firefox.",
+                GroupNameAr = "الملفات المؤقتة للمتصفحات",
+                DisplayNameAr = "الملفات المؤقتة لمتصفح Firefox",
+                DescriptionAr = "ملفات تصفح مؤقتة فقط دون حذف بياناتك.",
                 Safety = SafetyLevel.Safe,
                 SelectedByDefault = true,
                 TargetPaths = GetFirefoxCachePaths(localAppData, appData)
@@ -304,7 +304,7 @@ public sealed class StorageService
                     if (cmd.Success)
                         result.ExecutedCategories.Add(category.DisplayNameAr);
                     else
-                        result.Warnings.Add($"انتهى تنظيف WinSxS برمز خروج {cmd.ExitCode}.");
+                        result.Warnings.Add($"انتهى تنظيف مخلّفات تحديثات النظام مع ملاحظة (رمز {cmd.ExitCode}).");
                 }
                 continue;
             }
@@ -613,7 +613,7 @@ public sealed class StorageService
                     VolumeLabel = string.IsNullOrWhiteSpace(d.VolumeLabel) ? "قرص محلي" : d.VolumeLabel,
                     DriveFormat = d.DriveFormat,
                     IsSsd = isSsd,
-                    MediaTypeAr = isSsd ? "قرص SSD (يدعم TRIM)" : "قرص صلب / قياسي",
+                    MediaTypeAr = isSsd ? "قرص سريع (SSD)" : "قرص صلب قياسي",
                     TotalBytes = d.TotalSize,
                     FreeBytes = d.AvailableFreeSpace
                 });
@@ -634,7 +634,7 @@ public sealed class StorageService
         var driveArg = drive.Name.TrimEnd('\\');
         // على SSD نستخدم ReTrim (/L) فقط ولا نعمل Defrag ضار، وعلى HDD نستخدم /O
         var flags = drive.IsSsd ? $"{driveArg} /L" : $"{driveArg} /O";
-        var actionLabel = drive.IsSsd ? "تحسين TRIM لقرص SSD" : "إلغاء تجزئة وتحسين القرص";
+        var actionLabel = drive.IsSsd ? "تحسين القرص السريع (SSD)" : "تحسين وترتيب القرص";
 
         try
         {

@@ -22,13 +22,13 @@ public sealed class TaskRuleDialog : Form
     private static readonly (ScheduledActionFlags Flag, string LabelAr)[] ActionItems =
     [
         (ScheduledActionFlags.CleanTempFiles, "تنظيف الملفات المؤقتة وسجلات الأخطاء والصور المصغرة"),
-        (ScheduledActionFlags.CleanBrowserCaches, "تنظيف ذاكرة التخزين المؤقت للمتصفحات (الكاش فقط)"),
-        (ScheduledActionFlags.CleanWindowsUpdateCache, "تنظيف ذاكرة تحديثات ويندوز"),
+        (ScheduledActionFlags.CleanBrowserCaches, "تنظيف الملفات المؤقتة للمتصفحات (بدون حذف كلمات المرور)"),
+        (ScheduledActionFlags.CleanWindowsUpdateCache, "تنظيف بقايا تحديثات ويندوز القديمة"),
         (ScheduledActionFlags.EmptyRecycleBin, "تفريغ سلة المحذوفات نهائياً"),
-        (ScheduledActionFlags.OptimizeRamLight, "تحسين الرام السريع والآمن (Working Sets + Standby منخفض الأولوية)"),
-        (ScheduledActionFlags.OptimizeRamDeep, "تحسين الرام العميق (Standby الكامل + كاش النظام)"),
-        (ScheduledActionFlags.OptimizeDrives, "تحسين الأقراص الذكي (TRIM لـ SSD / Defrag لـ HDD)"),
-        (ScheduledActionFlags.FlushDns, "تنظيف ذاكرة التخزين المؤقت للشبكة (Flush DNS)")
+        (ScheduledActionFlags.OptimizeRamLight, "تحسين الرام السريع والآمن"),
+        (ScheduledActionFlags.OptimizeRamDeep, "تحسين الرام العميق (متقدم)"),
+        (ScheduledActionFlags.OptimizeDrives, "تحسين سرعة الأقراص تلقائياً"),
+        (ScheduledActionFlags.FlushDns, "إنعاش وتنظيف اتصال الإنترنت")
     ];
 
     private readonly TextBox _nameBox;

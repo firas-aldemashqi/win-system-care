@@ -94,7 +94,7 @@ public sealed class BloatwarePanel : UserControl, INavigableSection
 
         _hub.AddSubPage(
             "تطبيقات ويندوز والمتجر",
-            "عرض تطبيقات ويندوز المرفقة وتطبيقات متجر مايكروسوفت بأسمائها الفعلية وحذف غير المرغوب فيها بأمان.",
+            "عرض تطبيقات ويندوز المرفقة وتطبيقات متجر مايكروسوفت بأسمائها الواضحة وحذف غير المرغوب فيها بأمان.",
             appsPanel,
             async () =>
             {
@@ -106,8 +106,8 @@ public sealed class BloatwarePanel : UserControl, INavigableSection
             });
 
         _hub.AddSubPage(
-            "البرامج التقليدية",
-            "إدارة وإلغاء تثبيت البرامج التقليدية المثبتة على الجهاز مع حماية NVDA ومكتبات التشغيل.",
+            "البرامج المثبتة على الجهاز",
+            "إدارة وإلغاء تثبيت البرامج المثبتة على جهازك مع حماية قارئ الشاشة NVDA وبرامج التشغيل الأساسية.",
             win32Panel,
             async () =>
             {
@@ -120,7 +120,7 @@ public sealed class BloatwarePanel : UserControl, INavigableSection
 
         _hub.AddSubPage(
             "خدمات ويندوز",
-            "تعطيل أو تحويل الخدمات الاختيارية إلى يدوي مع حفظ نسخة احتياطية للاستعادة وحماية خدمات الصوت والنظام.",
+            "تعطيل أو إيقاف الخدمات غير الضرورية مع حفظ نسخة احتياطية للاستعادة وحماية خدمات الصوت والنظام.",
             servicesPanel,
             async () =>
             {
@@ -133,7 +133,7 @@ public sealed class BloatwarePanel : UserControl, INavigableSection
 
         _hub.AddSubPage(
             "برامج بدء التشغيل",
-            "التحكم في البرامج التي تقلع تلقائياً مع ويندوز لتسريع الإقلاع وتوفير الرام مع حماية NVDA والأمان.",
+            "التحكم في البرامج التي تفتح تلقائياً عند تشغيل الجهاز لتسريع التشغيل وتوفير الرام، مع حماية NVDA والحماية والصوت.",
             startupPanel,
             async () =>
             {
@@ -173,7 +173,7 @@ public sealed class BloatwarePanel : UserControl, INavigableSection
         list.Columns.Add("اسم التطبيق", 230);
         list.Columns.Add("مستوى الأمان", 110);
         list.Columns.Add("الوصف", 340);
-        list.Columns.Add("المعرّف التقني للحزمة", 210);
+        list.Columns.Add("الاسم البرمجي", 210);
         list.SelectedIndexChanged += (_, _) => UpdateAppButtons();
         list.KeyDown += async (_, e) =>
         {
@@ -212,20 +212,20 @@ public sealed class BloatwarePanel : UserControl, INavigableSection
 
         var top = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
         top.Controls.Add(new Label { Text = "بحث:", AutoSize = true, Margin = new Padding(4, 9, 4, 4) });
-        var searchBox = new TextBox { Width = 220, AccessibleName = "بحث في البرامج التقليدية" };
+        var searchBox = new TextBox { Width = 220, AccessibleName = "بحث في البرامج المثبتة على الجهاز" };
         searchBox.TextChanged += (_, _) => RenderWin32Programs();
         top.Controls.Add(searchBox);
 
         top.Controls.Add(new Label { Text = "عرض:", AutoSize = true, Margin = new Padding(12, 9, 4, 4) });
-        var filterCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 250, AccessibleName = "تصفية البرامج التقليدية" };
-        filterCombo.Items.AddRange(["البرامج القابلة للإزالة فقط", "جميع البرامج (مع المحمية مثل NVDA ومكتبات التشغيل)"]);
+        var filterCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 250, AccessibleName = "تصفية البرامج المثبتة" };
+        filterCombo.Items.AddRange(["البرامج القابلة للإزالة فقط", "جميع البرامج (مع البرامج المحمية مثل NVDA)"]);
         filterCombo.SelectedIndex = 0;
         filterCombo.SelectedIndexChanged += async (_, _) => await LoadWin32ProgramsAsync(announce: false);
         top.Controls.Add(filterCombo);
 
         var list = NvdaHelper.CreateAccessibleListView(
-            "قائمة البرامج التقليدية المثبتة",
-            "اضغط Enter أو Delete لتشغيل أداة إلغاء التثبيت الرسمية للبرنامج المحدد. NVDA ومكتبات التشغيل محمية.");
+            "قائمة البرامج المثبتة على الجهاز",
+            "اضغط Enter أو Delete لتشغيل أداة إلغاء التثبيت الرسمية للبرنامج المحدد. NVDA وبرامج التشغيل الأساسية محمية.");
         list.Columns.Add("اسم البرنامج", 250);
         list.Columns.Add("الحجم التقريبي", 105);
         list.Columns.Add("الإصدار", 100);
@@ -251,7 +251,7 @@ public sealed class BloatwarePanel : UserControl, INavigableSection
         var btnUninstall = NvdaHelper.CreateAccessibleButton("إلغاء تثبيت البرنامج المحدد...", "تشغيل أداة إلغاء التثبيت الرسمية للبرنامج المختار", async (_, _) => await UninstallSelectedWin32Async(), 215);
         btnUninstall.Enabled = false;
         bottom.Controls.Add(btnUninstall);
-        bottom.Controls.Add(NvdaHelper.CreateAccessibleButton("تحديث القائمة", "إعادة قراءة البرامج التقليدية المثبتة", async (_, _) => await LoadWin32ProgramsAsync(announce: true), 145));
+        bottom.Controls.Add(NvdaHelper.CreateAccessibleButton("تحديث القائمة", "إعادة قراءة البرامج المثبتة على الجهاز", async (_, _) => await LoadWin32ProgramsAsync(announce: true), 145));
 
         layout.Controls.Add(top, 0, 0);
         layout.Controls.Add(list, 0, 1);
@@ -454,10 +454,10 @@ public sealed class BloatwarePanel : UserControl, INavigableSection
     private async Task LoadWin32ProgramsAsync(bool announce)
     {
         bool includeProtected = _win32FilterCombo.SelectedIndex == 1;
-        _statusCallback("جارٍ قراءة البرامج التقليدية المثبتة...", false);
+        _statusCallback("جارٍ قراءة البرامج المثبتة على الجهاز...", false);
         _win32Programs = await _win32AppsService.GetInstalledProgramsAsync(includeProtected);
         RenderWin32Programs();
-        if (announce) _statusCallback($"تم تحميل {_win32Programs.Count} برنامج تقليدي.", false);
+        if (announce) _statusCallback($"تم تحميل {_win32Programs.Count} برنامج مثبت.", false);
     }
 
     private void RenderWin32Programs()

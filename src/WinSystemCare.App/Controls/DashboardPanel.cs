@@ -69,13 +69,13 @@ public sealed class DashboardPanel : UserControl
 
         actionsBar.Controls.Add(NvdaHelper.CreateAccessibleButton(
             "صيانة سريعة شاملة",
-            "تنظيف الملفات المؤقتة الآمنة + تحسين الرام السريع + تنظيف DNS في خطوة واحدة",
+            "تنظيف الملفات المؤقتة وتحسين الرام وإنعاش اتصال الإنترنت في خطوة واحدة",
             async (_, _) => await RunQuickComprehensiveAsync(),
             175));
 
         actionsBar.Controls.Add(NvdaHelper.CreateAccessibleButton(
             "تحسين الرام السريع الآن",
-            "تقليص ذاكرة العمل وتفريغ قائمة الانتظار منخفضة الأولوية بأمان مع حماية NVDA والنظام",
+            "تنظيف الرام بأمان مع حماية NVDA وبرامج النظام",
             async (_, _) => await QuickOptimizeRamAsync(),
             185));
 
@@ -176,7 +176,7 @@ public sealed class DashboardPanel : UserControl
 
     private async Task RunQuickComprehensiveAsync()
     {
-        _statusCallback("جارٍ تنفيذ الصيانة السريعة الشاملة (ملفات مؤقتة + رام سريع + تنظيف DNS)...", false);
+        _statusCallback("جارٍ تنفيذ الصيانة السريعة الشاملة (الملفات المؤقتة + الرام + إنعاش اتصال الإنترنت)...", false);
         var res = await _maintenanceService.RunQuickComprehensiveMaintenanceAsync(
             _storageService, _ramService, _settings, _logger);
         await RefreshSummaryAsync(announce: false);
@@ -185,7 +185,7 @@ public sealed class DashboardPanel : UserControl
 
     private async Task QuickOptimizeRamAsync()
     {
-        _statusCallback("جارٍ تنفيذ التحسين السريع للرام مع احترام حد الأمان...", false);
+        _statusCallback("جارٍ تنفيذ التحسين السريع للرام مع حماية النظام وNVDA...", false);
         var res = await _ramService.OptimizeRamAsync(new RamCleanOptions
         {
             TrimWorkingSets = true,
@@ -193,7 +193,7 @@ public sealed class DashboardPanel : UserControl
         }, _settings.ExcludedRamProcesses);
 
         await RefreshSummaryAsync(announce: false);
-        var summary = $"اكتمل تحسين الرام السريع: تم تحرير {ByteSizeFormatter.Format(res.FreedBytes)} وتقليص {res.TrimmedProcessCount} عملية (مع حماية {res.SkippedProtectedCount} عملية أساسية).";
+        var summary = $"اكتمل تحسين الرام السريع: تم تحرير {ByteSizeFormatter.Format(res.FreedBytes)} من {res.TrimmedProcessCount} برنامج (مع حماية {res.SkippedProtectedCount} عملية أساسية).";
         _logger.Append("لوحة المعلومات", "تحسين الرام السريع", true, summary);
         _statusCallback(summary, false);
     }

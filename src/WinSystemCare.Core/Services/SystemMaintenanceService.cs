@@ -8,12 +8,12 @@ public sealed class SystemMaintenanceService
     public async Task<OperationOutcome> FlushDnsAsync(CancellationToken cancellationToken = default)
     {
         if (!OperatingSystem.IsWindows())
-            return new OperationOutcome { Success = true, MessageAr = "تنظيف DNS متاح على ويندوز فقط." };
+            return new OperationOutcome { Success = true, MessageAr = "إنعاش اتصال الإنترنت متاح على ويندوز فقط." };
 
         var res = await ProcessRunner.RunAsync("ipconfig.exe", "/flushdns", cancellationToken, timeoutMs: 30_000);
         return res.Success
-            ? new OperationOutcome { Success = true, MessageAr = "تم تنظيف ذاكرة التخزين المؤقت لـ DNS بنجاح.", TechnicalDetails = res.StandardOutput }
-            : new OperationOutcome { Success = false, MessageAr = "تعذر تنظيف ذاكرة DNS.", TechnicalDetails = res.StandardError };
+            ? new OperationOutcome { Success = true, MessageAr = "تم إنعاش وتنظيف اتصال الإنترنت بنجاح.", TechnicalDetails = res.StandardOutput }
+            : new OperationOutcome { Success = false, MessageAr = "تعذر إنعاش اتصال الإنترنت.", TechnicalDetails = res.StandardError };
     }
 
     public async Task<OperationOutcome> ResetNetworkWinsockAsync(CancellationToken cancellationToken = default)
@@ -30,7 +30,7 @@ public sealed class SystemMaintenanceService
         {
             Success = ok,
             MessageAr = ok
-                ? "تمت إعادة ضبط مقابس الشبكة وبروتوكول TCP/IP بنجاح. يُنصح بإعادة تشغيل الجهاز لتطبيق التغييرات بالكامل."
+                ? "تمت إعادة ضبط إعدادات الشبكة والإنترنت بنجاح. يُنصح بإعادة تشغيل الجهاز لتطبيق التغييرات بالكامل."
                 : "تعذرت إعادة ضبط إعدادات الشبكة.",
             TechnicalDetails = $"{r1.StandardOutput}\n{r2.StandardOutput}\n{r1.StandardError}"
         };
@@ -47,8 +47,8 @@ public sealed class SystemMaintenanceService
         {
             Success = res.Success,
             MessageAr = res.Success
-                ? "اكتمل فحص وإصلاح ملفات النظام (SFC /scannow) بنجاح."
-                : $"انتهى فحص ملفات النظام برمز خروج ({res.ExitCode}). راجع تفاصيل التقرير أدناه.",
+                ? "اكتمل فحص وإصلاح ملفات ويندوز التالفة بنجاح."
+                : $"انتهى فحص ملفات ويندوز مع وجود ملاحظات (رمز {res.ExitCode}). راجع التقرير أدناه.",
             TechnicalDetails = string.IsNullOrWhiteSpace(cleanOutput) ? res.StandardError : cleanOutput
         };
     }
@@ -56,7 +56,7 @@ public sealed class SystemMaintenanceService
     public async Task<OperationOutcome> RunDismRestoreHealthAsync(CancellationToken cancellationToken = default)
     {
         if (!OperatingSystem.IsWindows())
-            return new OperationOutcome { Success = false, MessageAr = "أداة DISM متاحة على ويندوز فقط." };
+            return new OperationOutcome { Success = false, MessageAr = "أداة الإصلاح العميق متاحة على ويندوز فقط." };
 
         var res = await ProcessRunner.RunAsync(
             "dism.exe",
@@ -68,8 +68,8 @@ public sealed class SystemMaintenanceService
         {
             Success = res.Success,
             MessageAr = res.Success
-                ? "اكتمل إصلاح صورة نظام ويندوز (DISM RestoreHealth) بنجاح."
-                : $"انتهت أداة DISM برمز خروج ({res.ExitCode}). راجع التفاصيل أدناه.",
+                ? "اكتمل إصلاح ملفات النظام الأساسية بنجاح."
+                : $"انتهى الإصلاح العميق مع وجود ملاحظات (رمز {res.ExitCode}). راجع التفاصيل أدناه.",
             TechnicalDetails = string.IsNullOrWhiteSpace(res.StandardOutput) ? res.StandardError : res.StandardOutput
         };
     }
@@ -77,7 +77,7 @@ public sealed class SystemMaintenanceService
     public async Task<OperationOutcome> RestartExplorerAsync(CancellationToken cancellationToken = default)
     {
         if (!OperatingSystem.IsWindows())
-            return new OperationOutcome { Success = false, MessageAr = "إنعاش مستكشف ويندوز متاح على ويندوز فقط." };
+            return new OperationOutcome { Success = false, MessageAr = "إعادة تشغيل سطح المكتب متاحة على ويندوز فقط." };
 
         try
         {
@@ -93,25 +93,25 @@ public sealed class SystemMaintenanceService
                 Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = true });
             }
 
-            return new OperationOutcome { Success = true, MessageAr = "تمت إعادة تشغيل مستكشف ويندوز (سطح المكتب وشريط المهام) بنجاح." };
+            return new OperationOutcome { Success = true, MessageAr = "تمت إعادة تشغيل سطح المكتب وشريط المهام بنجاح." };
         }
         catch (Exception ex)
         {
-            return new OperationOutcome { Success = false, MessageAr = "تعذرت إعادة تشغيل مستكشف ويندوز.", TechnicalDetails = ex.Message };
+            return new OperationOutcome { Success = false, MessageAr = "تعذرت إعادة تشغيل سطح المكتب وشريط المهام.", TechnicalDetails = ex.Message };
         }
     }
 
     public async Task<OperationOutcome> RestartWindowsAudioAsync(CancellationToken cancellationToken = default)
     {
         if (!OperatingSystem.IsWindows())
-            return new OperationOutcome { Success = false, MessageAr = "إعادة تشغيل خدمة الصوت متاحة على ويندوز فقط." };
+            return new OperationOutcome { Success = false, MessageAr = "إعادة تشغيل الصوت متاحة على ويندوز فقط." };
 
         // نعيد تشغيل Audiosrv فوراً بحيث يعود الصوت خلال ثانية واحدة
         const string script = "Restart-Service -Name 'Audiosrv' -Force -ErrorAction Stop";
         var res = await ProcessRunner.RunPowerShellAsync(script, cancellationToken, timeoutMs: 30_000);
         return res.Success
-            ? new OperationOutcome { Success = true, MessageAr = "تمت إعادة تشغيل خدمة الصوت في ويندوز بنجاح." }
-            : new OperationOutcome { Success = false, MessageAr = "تعذرت إعادة تشغيل خدمة الصوت.", TechnicalDetails = res.StandardError };
+            ? new OperationOutcome { Success = true, MessageAr = "تمت إعادة تشغيل الصوت في ويندوز بنجاح." }
+            : new OperationOutcome { Success = false, MessageAr = "تعذرت إعادة تشغيل الصوت.", TechnicalDetails = res.StandardError };
     }
 
     public async Task<OperationOutcome> RunQuickComprehensiveMaintenanceAsync(
@@ -132,7 +132,7 @@ public sealed class SystemMaintenanceService
                 or StorageCategoryId.ThumbnailsCache;
         }
         var storageRes = await storageService.CleanCategoriesAsync(categories, settings.ExcludedStorageFolders, cancellationToken: cancellationToken);
-        parts.Add($"تنظيف التخزين: حُرر {ByteSizeFormatter.Format(storageRes.FreedBytes)} ({storageRes.DeletedFilesCount} ملف)");
+        parts.Add($"تنظيف التخزين: تم تحرير {ByteSizeFormatter.Format(storageRes.FreedBytes)} ({storageRes.DeletedFilesCount} ملف)");
 
         // 2. تحسين الرام السريع والآمن
         var ramRes = await ramService.OptimizeRamAsync(new RamCleanOptions
@@ -140,11 +140,11 @@ public sealed class SystemMaintenanceService
             TrimWorkingSets = true,
             PurgeLowPriorityStandbyList = true
         }, settings.ExcludedRamProcesses, cancellationToken);
-        parts.Add($"تحسين الرام: حُرر {ByteSizeFormatter.Format(ramRes.FreedBytes)}");
+        parts.Add($"تحسين الرام: تم تحرير {ByteSizeFormatter.Format(ramRes.FreedBytes)}");
 
-        // 3. تنظيف ذاكرة DNS
+        // 3. إنعاش اتصال الإنترنت
         var dnsRes = await FlushDnsAsync(cancellationToken);
-        parts.Add(dnsRes.Success ? "تنظيف DNS: تم بنجاح" : "تنظيف DNS: تعذر");
+        parts.Add(dnsRes.Success ? "إنعاش اتصال الإنترنت: تم بنجاح" : "إنعاش اتصال الإنترنت: تعذر");
 
         var summary = string.Join(" | ", parts);
         logger.Append("صيانة سريعة شاملة", "صيانة سريعة شاملة بضغطة واحدة", true, summary);

@@ -84,11 +84,11 @@ public sealed class RamPanel : UserControl
             AccessibleName = "قائمة خيارات تنظيف الرام",
             AccessibleDescription = "استخدم الأسهم ومفتاح المسافة لتحديد خيارات تنظيف الرام"
         };
-        _cleanOptionsList.Items.Add("تقليص ذاكرة العمل للعمليات غير المحمية (آمن)", true);
-        _cleanOptionsList.Items.Add("تفريغ قائمة الانتظار Standby منخفضة الأولوية (آمن)", true);
-        _cleanOptionsList.Items.Add("تفريغ قائمة الانتظار Standby بالكامل (متقدم)", false);
-        _cleanOptionsList.Items.Add("تفريغ ذاكرة التخزين المؤقت لملفات النظام (متقدم)", false);
-        _cleanOptionsList.Items.Add("تفريغ قائمة الصفحات المعدّلة Modified Page List (متقدم)", false);
+        _cleanOptionsList.Items.Add("تنظيف الذاكرة السريع للبرامج المفتوحة (آمن)", true);
+        _cleanOptionsList.Items.Add("تحرير الذاكرة الاحتياطية غير المستخدمة (آمن)", true);
+        _cleanOptionsList.Items.Add("تنظيف الذاكرة الاحتياطية بالكامل (متقدم)", false);
+        _cleanOptionsList.Items.Add("تنظيف الذاكرة المؤقتة لملفات النظام (متقدم)", false);
+        _cleanOptionsList.Items.Add("تنظيف الذاكرة العميق للنظام (متقدم)", false);
 
         var cleanBtnPanel = new FlowLayoutPanel
         {
@@ -99,11 +99,11 @@ public sealed class RamPanel : UserControl
         };
         cleanBtnPanel.Controls.Add(NvdaHelper.CreateAccessibleButton(
             "تنظيف الرام الآن",
-            "تنفيذ خيارات تنظيف الرام المحددة في القائمة مع حماية NVDA ونواة النظام",
+            "تنفيذ خيارات تنظيف الرام المحددة مع حماية NVDA ونظام ويندوز",
             async (_, _) => await RunRamOptimizationAsync(),
             175));
         cleanBtnPanel.Controls.Add(NvdaHelper.CreateAccessibleButton(
-            "إعلان الرام لـ NVDA",
+            "سماع حالة الرام الآن",
             "قراءة ملخص حالة الرام صوتياً الآن",
             (_, _) => AnnounceRamNow(),
             175));
@@ -113,8 +113,8 @@ public sealed class RamPanel : UserControl
         cleanGroup.Controls.Add(cleanGrid);
         layout.Controls.Add(cleanGroup, 0, 2);
 
-        // 3. جدول العمليات والتحكم بها
-        var procGroup = new GroupBox { Text = "العمليات المستهلكة للرام (استخدم Shift+F10 لقائمة الإجراءات السريعة)", Dock = DockStyle.Fill, Padding = new Padding(8) };
+        // 3. جدول البرامج والعمليات والتحكم بها
+        var procGroup = new GroupBox { Text = "البرامج والعمليات المستهلكة للرام (اضغط Shift+F10 لقائمة الخيارات)", Dock = DockStyle.Fill, Padding = new Padding(8) };
         var procLayout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
         procLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
         procLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -122,7 +122,7 @@ public sealed class RamPanel : UserControl
 
         var filterBar = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
         filterBar.Controls.Add(new Label { Text = "بحث:", AutoSize = true, Margin = new Padding(4, 9, 4, 4) });
-        _searchBox = new TextBox { Width = 200, AccessibleName = "البحث في العمليات" };
+        _searchBox = new TextBox { Width = 200, AccessibleName = "البحث في البرامج والعمليات" };
         _searchBox.TextChanged += (_, _) => RenderProcesses();
         filterBar.Controls.Add(_searchBox);
 
@@ -131,40 +131,40 @@ public sealed class RamPanel : UserControl
         {
             DropDownStyle = ComboBoxStyle.DropDownList,
             Width = 235,
-            AccessibleName = "تصفية عرض العمليات"
+            AccessibleName = "تصفية عرض البرامج"
         };
         _procFilterCombo.Items.AddRange(
         [
-            "جميع العمليات (المحمية مقفلة)",
-            "العمليات القابلة للتعديل فقط"
+            "جميع البرامج والعمليات (المحمية مقفلة)",
+            "البرامج القابلة للتعديل فقط"
         ]);
         _procFilterCombo.SelectedIndex = 0;
         _procFilterCombo.SelectedIndexChanged += (_, _) => RenderProcesses();
         filterBar.Controls.Add(_procFilterCombo);
-        filterBar.Controls.Add(NvdaHelper.CreateAccessibleButton("تحديث العمليات", "إعادة قراءة استهلاك الرام للعمليات", (_, _) => RefreshRamAndProcesses(announce: true), 135));
+        filterBar.Controls.Add(NvdaHelper.CreateAccessibleButton("تحديث القائمة", "إعادة قراءة استهلاك الرام", (_, _) => RefreshRamAndProcesses(announce: true), 135));
 
         _processList = NvdaHelper.CreateAccessibleListView(
-            "جدول العمليات المستهلكة للرام",
-            "اضغط Shift+F10 لفتح قائمة الإجراءات على العملية المحددة. العمليات المحمية مقفلة تلقائياً.");
-        _processList.Columns.Add("اسم العملية", 190);
-        _processList.Columns.Add("المعرّف (PID)", 85);
+            "جدول البرامج المستهلكة للرام",
+            "اضغط Shift+F10 لفتح خيارات التحكم بالبرنامج المحدد. برامج النظام وNVDA محمية تلقائياً.");
+        _processList.Columns.Add("البرنامج / العملية", 200);
+        _processList.Columns.Add("الرقم", 75);
         _processList.Columns.Add("استهلاك الرام", 115);
         _processList.Columns.Add("مستوى الأمان", 115);
-        _processList.Columns.Add("الملاحظة / سبب التصنيف", 360);
+        _processList.Columns.Add("التوضيح", 360);
         _processList.SelectedIndexChanged += (_, _) => UpdateProcessActionButtons();
 
         var procMenu = new ContextMenuStrip { RightToLeft = RightToLeft.Yes };
-        procMenu.Items.Add("تقليص ذاكرة العملية المحددة", null, (_, _) => TrimSelectedProcess());
-        procMenu.Items.Add("إغلاق العملية المحددة...", null, (_, _) => CloseSelectedProcess());
+        procMenu.Items.Add("تخفيف استهلاك الرام لهذا البرنامج", null, (_, _) => TrimSelectedProcess());
+        procMenu.Items.Add("إغلاق البرنامج المحدد...", null, (_, _) => CloseSelectedProcess());
         procMenu.Items.Add("إضافة / إزالة من قائمة الاستثناءات", null, (_, _) => ToggleWhitelistSelectedProcess());
         procMenu.Items.Add(new ToolStripSeparator());
-        procMenu.Items.Add("تحديث قائمة العمليات", null, (_, _) => RefreshRamAndProcesses(announce: true));
+        procMenu.Items.Add("تحديث القائمة", null, (_, _) => RefreshRamAndProcesses(announce: true));
         _processList.ContextMenuStrip = procMenu;
 
         var actionBar = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
-        _btnTrimProcess = NvdaHelper.CreateAccessibleButton("تقليص ذاكرة العملية", "تقليل الرام المستهلك للعملية المختارة دون إغلاقها", (_, _) => TrimSelectedProcess(), 175);
-        _btnCloseProcess = NvdaHelper.CreateAccessibleButton("إغلاق العملية...", "إغلاق العملية المختارة (معطّل تلقائياً للمحمية)", (_, _) => CloseSelectedProcess(), 150);
-        _btnToggleWhitelist = NvdaHelper.CreateAccessibleButton("إضافة لقائمة الاستثناءات", "تبديل حالة استثناء العملية من تنظيف الرام", (_, _) => ToggleWhitelistSelectedProcess(), 200);
+        _btnTrimProcess = NvdaHelper.CreateAccessibleButton("تخفيف رام البرنامج", "تقليل الرام المستهلك للبرنامج المختار دون إغلاقه", (_, _) => TrimSelectedProcess(), 175);
+        _btnCloseProcess = NvdaHelper.CreateAccessibleButton("إغلاق البرنامج...", "إغلاق البرنامج المختار (معطّل تلقائياً للمحمي)", (_, _) => CloseSelectedProcess(), 150);
+        _btnToggleWhitelist = NvdaHelper.CreateAccessibleButton("إضافة للاستثناءات", "استثناء البرنامج من تنظيف الرام", (_, _) => ToggleWhitelistSelectedProcess(), 185);
         actionBar.Controls.AddRange([_btnTrimProcess, _btnCloseProcess, _btnToggleWhitelist]);
 
         procLayout.Controls.Add(filterBar, 0, 0);
@@ -181,8 +181,8 @@ public sealed class RamPanel : UserControl
     {
         var ram = _ramService.GetRamStatus();
         _ramDetailsBox.Text =
-            $"المستخدم: {ByteSizeFormatter.Format(ram.UsedPhysicalBytes)} ({ram.UsagePercent:0.0}%) من أصل {ByteSizeFormatter.Format(ram.TotalPhysicalBytes)} | المتاح: {ByteSizeFormatter.Format(ram.AvailablePhysicalBytes)}{Environment.NewLine}" +
-            $"كاش النظام: {ByteSizeFormatter.Format(ram.SystemCacheBytes)} | نواة Paged: {ByteSizeFormatter.Format(ram.KernelPagedBytes)} | نواة Non-Paged: {ByteSizeFormatter.Format(ram.KernelNonPagedBytes)} | ملف الصفحة: {ByteSizeFormatter.Format(ram.CommitTotalBytes)} / {ByteSizeFormatter.Format(ram.CommitLimitBytes)}";
+            $"المستخدم حالياً: {ByteSizeFormatter.Format(ram.UsedPhysicalBytes)} ({ram.UsagePercent:0.0}%) من أصل {ByteSizeFormatter.Format(ram.TotalPhysicalBytes)} | المتاح: {ByteSizeFormatter.Format(ram.AvailablePhysicalBytes)}{Environment.NewLine}" +
+            $"الذاكرة المؤقتة للنظام: {ByteSizeFormatter.Format(ram.SystemCacheBytes)} | ذاكرة النظام الأساسية: {ByteSizeFormatter.Format(ram.KernelPagedBytes + ram.KernelNonPagedBytes)} | الذاكرة الافتراضية: {ByteSizeFormatter.Format(ram.CommitTotalBytes)} من {ByteSizeFormatter.Format(ram.CommitLimitBytes)}";
     }
 
     public void RefreshRamAndProcesses(bool announce = false)
@@ -270,9 +270,9 @@ public sealed class RamPanel : UserControl
 
         if (options.PurgeFullStandbyList || options.FlushSystemFileCache || options.FlushModifiedPageList)
         {
-            if (!SafetyConfirmDialog.Confirm(this, "تأكيد تنظيف الرام المتقدم",
-                "اخترت خيارات متقدمة لتفريغ الذاكرة المخزنة مؤقتاً (Standby / File Cache / Modified). هذا الإجراء آمن للنظام لكنه قد يسبب بطئاً لحظياً جداً أثناء إعادة تحميل بعض الملفات.\n\nهل تريد المتابعة؟",
-                "نعم، تنفيذ التنظيف المتقدم"))
+            if (!SafetyConfirmDialog.Confirm(this, "تأكيد التنظيف العميق للرام",
+                "اخترت خيارات تنظيف عميق للذاكرة المؤقتة في النظام. هذا الإجراء آمن للنظام لكنه قد يسبب بطئاً لحظياً بسيطاً لثوانٍ أثناء إعادة تحميل بعض الملفات.\n\nهل تريد المتابعة؟",
+                "نعم، تنفيذ التنظيف العميق"))
                 return;
         }
 
@@ -280,7 +280,7 @@ public sealed class RamPanel : UserControl
         var result = await _ramService.OptimizeRamAsync(options, _settings.ExcludedRamProcesses);
         RefreshRamAndProcesses(announce: false);
 
-        var summary = $"اكتمل تنظيف الرام: حُرر {ByteSizeFormatter.Format(result.FreedBytes)}، تم تقليص {result.TrimmedProcessCount} عملية وحماية {result.SkippedProtectedCount} عملية أساسية.";
+        var summary = $"اكتمل تنظيف الرام: تم تحرير {ByteSizeFormatter.Format(result.FreedBytes)} من {result.TrimmedProcessCount} برنامج، مع حماية {result.SkippedProtectedCount} عملية أساسية.";
         _logger.Append("يدوي", "تحسين الرام", true, summary);
         _statusCallback(summary, false);
     }

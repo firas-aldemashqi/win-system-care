@@ -173,7 +173,7 @@ public sealed class RamService
                     }
                 }
 
-                actions.Add($"تقليص ذاكرة العمل لـ {trimmedCount} عملية (مع حماية {skippedProtected} عملية أساسية ومستثناة).");
+                actions.Add($"تحرير الذاكرة الزائدة لـ {trimmedCount} برنامج (مع حماية {skippedProtected} عملية أساسية ومستثناة).");
             }
 
             if (OperatingSystem.IsWindows())
@@ -181,32 +181,32 @@ public sealed class RamService
                 if (options.PurgeFullStandbyList)
                 {
                     if (WindowsNative.ExecuteMemoryListCommand(WindowsNative.MemoryPurgeStandbyList))
-                        actions.Add("تم تفريغ قائمة الانتظار (Standby List) بالكامل.");
+                        actions.Add("تم تفريغ الذاكرة الاحتياطية بالكامل.");
                     else
-                        warnings.Add("تعذر تفريغ Standby List بالكامل (تأكد من التشغيل بصلاحيات المسؤول).");
+                        warnings.Add("تعذر تفريغ الذاكرة الاحتياطية بالكامل (تأكد من التشغيل بصلاحيات المسؤول).");
                 }
                 else if (options.PurgeLowPriorityStandbyList)
                 {
                     if (WindowsNative.ExecuteMemoryListCommand(WindowsNative.MemoryPurgeLowPriorityStandbyList))
-                        actions.Add("تم تفريغ قائمة الانتظار ذات الأولوية المنخفضة بأمان.");
+                        actions.Add("تم تفريغ الذاكرة الاحتياطية غير المهمة بأمان.");
                     else
-                        warnings.Add("تعذر تفريغ قائمة الانتظار منخفضة الأولوية.");
+                        warnings.Add("تعذر تفريغ الذاكرة الاحتياطية غير المهمة.");
                 }
 
                 if (options.FlushModifiedPageList)
                 {
                     if (WindowsNative.ExecuteMemoryListCommand(WindowsNative.MemoryFlushModifiedList))
-                        actions.Add("تم تفريغ قائمة الصفحات المعدّلة (Modified Page List).");
+                        actions.Add("تم تفريغ بيانات الذاكرة المعلّقة.");
                     else
-                        warnings.Add("تعذر تفريغ قائمة الصفحات المعدّلة.");
+                        warnings.Add("تعذر تفريغ بيانات الذاكرة المعلّقة.");
                 }
 
                 if (options.FlushSystemFileCache)
                 {
                     if (WindowsNative.FlushSystemFileCache())
-                        actions.Add("تم تفريغ ذاكرة التخزين المؤقت لملفات النظام.");
+                        actions.Add("تم تفريغ الذاكرة المؤقتة لملفات النظام.");
                     else
-                        warnings.Add("تعذر تفريغ ذاكرة التخزين المؤقت لملفات النظام.");
+                        warnings.Add("تعذر تفريغ الذاكرة المؤقتة لملفات النظام.");
                 }
             }
 
