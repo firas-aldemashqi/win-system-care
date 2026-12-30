@@ -14,18 +14,15 @@ public sealed class BloatwarePanel : UserControl
     private readonly ExecutionLogger _logger;
     private readonly Action<string, bool> _statusCallback;
 
-    private readonly CheckBox _chkAutoRestorePoint;
-    private readonly CheckBox _chkShowProtected;
-
     // تبويب التطبيقات
     private readonly TextBox _appSearchBox;
+    private readonly ComboBox _appFilterCombo;
     private readonly ListView _appsList;
-    private readonly CheckBox _chkRemoveProvisioned;
     private readonly Button _btnRemoveApp;
     private List<WindowsAppItem> _apps = [];
 
     // تبويب الخدمات
-    private readonly CheckBox _chkCuratedServicesOnly;
+    private readonly ComboBox _serviceFilterCombo;
     private readonly ListView _servicesList;
     private readonly Button _btnDisableService;
     private readonly Button _btnManualService;
@@ -53,39 +50,13 @@ public sealed class BloatwarePanel : UserControl
         {
             Dock = DockStyle.Fill,
             Padding = new Padding(10),
-            RowCount = 3,
+            RowCount = 2,
             ColumnCount = 1
         };
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        root.Controls.Add(NvdaHelper.CreateHeading("حذف تطبيقات ويندوز المرفقة وإدارة الخدمات — بحد أمان صارم"), 0, 0);
-
-        var topSafetyBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
-        _chkAutoRestorePoint = new CheckBox
-        {
-            Text = "إنشاء نقطة استعادة للنظام تلقائياً قبل أي حذف أو تعديل (موصى به)",
-            AutoSize = true,
-            Checked = _settings.CreateRestorePointBeforeChanges
-        };
-        _chkAutoRestorePoint.CheckedChanged += (_, _) =>
-        {
-            _settings.CreateRestorePointBeforeChanges = _chkAutoRestorePoint.Checked;
-            _settingsStore.Save(_settings);
-        };
-
-        _chkShowProtected = new CheckBox
-        {
-            Text = "إظهار المكونات والخدمات المحمية (مقفلة للقراءة فقط)",
-            AutoSize = true,
-            Checked = false,
-            Margin = new Padding(16, 3, 4, 3)
-        };
-        _chkShowProtected.CheckedChanged += async (_, _) => await RefreshAllAsync();
-
-        topSafetyBar.Controls.AddRange([_chkAutoRestorePoint, _chkShowProtected]);
-        root.Controls.Add(topSafetyBar, 0, 1);
+        root.Controls.Add(NvdaHelper.CreateHeading("تطبيقات وخدمات ويندوز — مع حد أمان صارم"), 0, 0);
 
         var tabs = new TabControl
         {
@@ -95,84 +66,119 @@ public sealed class BloatwarePanel : UserControl
             AccessibleName = "تبويبات التطبيقات والخدمات"
         };
 
-        // 1. التطبيقات المرفقة
-        var appsTab = new TabPage("تطبيقات ويندوز المرفقة") { Padding = new Padding(8) };
-        (_appSearchBox, _appsList, _chkRemoveProvisioned, _btnRemoveApp) = BuildAppsTab(appsTab);
+        var appsTab = new TabPage("تطبيقات ويندوز والمتجر") { Padding = new Padding(8) };
+        (_appSearchBox, _appFilterCombo, _appsList, _btnRemoveApp) = BuildAppsTab(appsTab);
 
-        // 2. خدمات ويندوز
-        var servicesTab = new TabPage("خدمات ويندوز الاختيارية") { Padding = new Padding(8) };
-        (_chkCuratedServicesOnly, _servicesList, _btnDisableService, _btnManualService, _btnRestoreService) = BuildServicesTab(servicesTab);
+        var servicesTab = new TabPage("خدمات ويندوز") { Padding = new Padding(8) };
+        (_serviceFilterCombo, _servicesList, _btnDisableService, _btnManualService, _btnRestoreService) = BuildServicesTab(servicesTab);
 
         tabs.TabPages.AddRange([appsTab, servicesTab]);
-        root.Controls.Add(tabs, 0, 2);
+        root.Controls.Add(tabs, 0, 1);
         Controls.Add(root);
     }
 
-    private (TextBox, ListView, CheckBox, Button) BuildAppsTab(TabPage tab)
+    private (TextBox, ComboBox, ListView, Button) BuildAppsTab(TabPage tab)
     {
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
 
-        var top = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
-        top.Controls.Add(new Label { Text = "بحث عن تطبيق:", AutoSize = true, Margin = new Padding(4, 8, 4, 4) });
-        var searchBox = new TextBox { Width = 240, AccessibleName = "بحث في التطبيقات المرفقة" };
+        var top = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+        top.Controls.Add(new Label { Text = "بحث:", AutoSize = true, Margin = new Padding(4, 9, 4, 4) });
+        var searchBox = new TextBox { Width = 220, AccessibleName = "بحث في التطبيقات" };
         searchBox.TextChanged += (_, _) => RenderApps();
         top.Controls.Add(searchBox);
-        top.Controls.Add(NvdaHelper.CreateAccessibleButton("تحميل / تحديث التطبيقات", "قراءة قائمة التطبيقات المرفقة المثبتة في ويندوز", async (_, _) => await LoadAppsAsync(announce: true), 185));
+
+        top.Controls.Add(new Label { Text = "عرض:", AutoSize = true, Margin = new Padding(12, 9, 4, 4) });
+        var filterCombo = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Width = 250,
+            AccessibleName = "تصفية عرض التطبيقات"
+        };
+        filterCombo.Items.AddRange(
+        [
+            "التطبيقات القابلة للإزالة فقط",
+            "جميع التطبيقات (مع المحمية للقراءة فقط)"
+        ]);
+        filterCombo.SelectedIndex = 0;
+        filterCombo.SelectedIndexChanged += async (_, _) => await LoadAppsAsync(announce: false);
+        top.Controls.Add(filterCombo);
 
         var list = NvdaHelper.CreateAccessibleListView(
-            "جدول تطبيقات ويندوز المرفقة",
-            "يعرض التطبيقات المرفقة وتصنيف الأمان النصي. مكونات النظام الأساسية محمية ومقفلة.");
+            "قائمة تطبيقات ويندوز والمتجر",
+            "اضغط Enter أو Delete أو Shift+F10 على أي تطبيق لإزالته. المكونات الأساسية محمية ومقفلة.");
         list.Columns.Add("اسم التطبيق", 230);
         list.Columns.Add("مستوى الأمان", 110);
         list.Columns.Add("الوصف", 340);
         list.Columns.Add("المعرّف التقني للحزمة", 210);
         list.SelectedIndexChanged += (_, _) => UpdateAppButtons();
-
-        var bottom = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
-        var chkProv = new CheckBox
+        list.KeyDown += async (_, e) =>
         {
-            Text = "حذف نهائي لجميع المستخدمين ومنع عودته مع التحديثات",
-            AutoSize = true,
-            Checked = false,
-            Margin = new Padding(8, 8, 4, 4)
+            if (e.KeyCode is Keys.Delete or Keys.Enter && _btnRemoveApp.Enabled)
+            {
+                e.Handled = true;
+                await RemoveSelectedAppAsync();
+            }
         };
-        var btnRemove = NvdaHelper.CreateAccessibleButton("إزالة التطبيق المحدد", "إزالة التطبيق المختار (معطّل للمكونات المحمية)", async (_, _) => await RemoveSelectedAppAsync(), 175);
-        btnRemove.Enabled = false;
 
-        bottom.Controls.AddRange([btnRemove, chkProv]);
+        var appMenu = new ContextMenuStrip { RightToLeft = RightToLeft.Yes };
+        appMenu.Items.Add("إزالة التطبيق المحدد...", null, async (_, _) => await RemoveSelectedAppAsync());
+        appMenu.Items.Add("تحديث القائمة", null, async (_, _) => await LoadAppsAsync(announce: true));
+        list.ContextMenuStrip = appMenu;
+
+        var bottom = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+        var btnRemove = NvdaHelper.CreateAccessibleButton(
+            "إزالة التطبيق المحدد...",
+            "فتح نافذة تأكيد حذف التطبيق مع خيار الحذف لجميع المستخدمين",
+            async (_, _) => await RemoveSelectedAppAsync(),
+            195);
+        btnRemove.Enabled = false;
+        var btnRefresh = NvdaHelper.CreateAccessibleButton(
+            "تحديث القائمة",
+            "إعادة قراءة التطبيقات المثبتة من ويندوز",
+            async (_, _) => await LoadAppsAsync(announce: true),
+            145);
+
+        bottom.Controls.AddRange([btnRemove, btnRefresh]);
         layout.Controls.Add(top, 0, 0);
         layout.Controls.Add(list, 0, 1);
         layout.Controls.Add(bottom, 0, 2);
         tab.Controls.Add(layout);
 
-        return (searchBox, list, chkProv, btnRemove);
+        return (searchBox, filterCombo, list, btnRemove);
     }
 
-    private (CheckBox, ListView, Button, Button, Button) BuildServicesTab(TabPage tab)
+    private (ComboBox, ListView, Button, Button, Button) BuildServicesTab(TabPage tab)
     {
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
 
-        var top = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
-        var curatedChk = new CheckBox
+        var top = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+        top.Controls.Add(new Label { Text = "تصفية الخدمات:", AutoSize = true, Margin = new Padding(4, 9, 4, 4) });
+        var filterCombo = new ComboBox
         {
-            Text = "عرض الخدمات الاختيارية الشائعة فقط (أكثر أماناً ووضوحاً)",
-            AutoSize = true,
-            Checked = true,
-            Margin = new Padding(8, 8, 4, 4)
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Width = 320,
+            AccessibleName = "تصفية عرض خدمات ويندوز"
         };
-        curatedChk.CheckedChanged += async (_, _) => await LoadServicesAsync(announce: false);
-        top.Controls.Add(curatedChk);
-        top.Controls.Add(NvdaHelper.CreateAccessibleButton("تحميل / تحديث الخدمات", "قراءة قائمة خدمات ويندوز وحالتها الحالية", async (_, _) => await LoadServicesAsync(announce: true), 180));
+        filterCombo.Items.AddRange(
+        [
+            "الخدمات الاختيارية الشائعة فقط (أكثر أماناً ووضوحاً)",
+            "جميع الخدمات القابلة للتعديل",
+            "جميع الخدمات (مع المحمية للقراءة فقط)"
+        ]);
+        filterCombo.SelectedIndex = 0;
+        filterCombo.SelectedIndexChanged += async (_, _) => await LoadServicesAsync(announce: false);
+        top.Controls.Add(filterCombo);
+        top.Controls.Add(NvdaHelper.CreateAccessibleButton("تحديث الخدمات", "إعادة قراءة قائمة خدمات ويندوز", async (_, _) => await LoadServicesAsync(announce: true), 140));
 
         var list = NvdaHelper.CreateAccessibleListView(
             "جدول خدمات ويندوز",
-            "يعرض اسم الخدمة وحالتها ونمط التشغيل ومستوى الأمان. خدمات الصوت وNVDA والنظام الأساسية محمية ومقفلة.");
+            "استخدم قائمة السياق (Shift+F10) أو الأزرار بالأسفل لتعطيل الخدمة أو تحويلها إلى يدوي أو استعادتها.");
         list.Columns.Add("اسم الخدمة", 145);
         list.Columns.Add("الاسم الظاهر", 190);
         list.Columns.Add("الحالة", 85);
@@ -181,9 +187,15 @@ public sealed class BloatwarePanel : UserControl
         list.Columns.Add("الوصف", 310);
         list.SelectedIndexChanged += (_, _) => UpdateServiceButtons();
 
-        var bottom = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
+        var svcMenu = new ContextMenuStrip { RightToLeft = RightToLeft.Yes };
+        svcMenu.Items.Add("تعطيل الخدمة (مع نسخ احتياطي)", null, async (_, _) => await ChangeSelectedServiceAsync("disabled"));
+        svcMenu.Items.Add("تحويل إلى يدوي", null, async (_, _) => await ChangeSelectedServiceAsync("manual"));
+        svcMenu.Items.Add("استعادة الحالة الأصلية", null, async (_, _) => await RestoreSelectedServiceAsync());
+        list.ContextMenuStrip = svcMenu;
+
+        var bottom = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
         var btnDisable = NvdaHelper.CreateAccessibleButton("تعطيل الخدمة (مع نسخ احتياطي)", "إيقاف وتعطيل الخدمة مع حفظ حالتها الأصلية", async (_, _) => await ChangeSelectedServiceAsync("disabled"), 220);
-        var btnManual = NvdaHelper.CreateAccessibleButton("تحويل إلى يدوي", "تحويل الخدمة إلى بدء تشغيل يدوي عند الحاجة فقط", async (_, _) => await ChangeSelectedServiceAsync("manual"), 145);
+        var btnManual = NvdaHelper.CreateAccessibleButton("تحويل إلى يدوي", "تحويل الخدمة إلى بدء تشغيل يدوي", async (_, _) => await ChangeSelectedServiceAsync("manual"), 145);
         var btnRestore = NvdaHelper.CreateAccessibleButton("استعادة الحالة الأصلية", "استعادة نمط تشغيل الخدمة من النسخة الاحتياطية", async (_, _) => await RestoreSelectedServiceAsync(), 175);
         btnDisable.Enabled = false;
         btnManual.Enabled = false;
@@ -195,7 +207,7 @@ public sealed class BloatwarePanel : UserControl
         layout.Controls.Add(bottom, 0, 2);
         tab.Controls.Add(layout);
 
-        return (curatedChk, list, btnDisable, btnManual, btnRestore);
+        return (filterCombo, list, btnDisable, btnManual, btnRestore);
     }
 
     public async Task RefreshAllAsync()
@@ -206,11 +218,12 @@ public sealed class BloatwarePanel : UserControl
 
     private async Task LoadAppsAsync(bool announce)
     {
-        _statusCallback("جارٍ قراءة تطبيقات ويندوز المرفقة...", false);
-        _apps = await _bloatwareService.GetInstalledAppsAsync(includeProtected: _chkShowProtected.Checked);
+        bool includeProtected = _appFilterCombo.SelectedIndex == 1;
+        _statusCallback("جارٍ قراءة تطبيقات ويندوز والمتجر...", false);
+        _apps = await _bloatwareService.GetInstalledAppsAsync(includeProtected: includeProtected);
         RenderApps();
         if (announce)
-            _statusCallback($"تم تحميل {_apps.Count} تطبيق مرفق.", false);
+            _statusCallback($"تم تحميل {_apps.Count} تطبيق.", false);
     }
 
     private void RenderApps()
@@ -253,32 +266,38 @@ public sealed class BloatwarePanel : UserControl
             return;
         }
 
-        bool confirmedCaution = false;
-        if (decision.RequiresConfirmation)
+        string title = decision.RequiresConfirmation
+            ? $"تحذير قبل حذف: {app.DisplayNameAr}"
+            : $"تأكيد إزالة التطبيق: {app.DisplayNameAr}";
+
+        string message = decision.RequiresConfirmation
+            ? $"{decision.WarningMessageAr}{Environment.NewLine}{Environment.NewLine}هل أنت متأكد من إزالة التطبيق ({app.DisplayNameAr})؟"
+            : $"سيتم إزالة التطبيق ({app.DisplayNameAr}) من النظام. يمكنك تحديد خيارات الإزالة الإضافية أدناه قبل المتابعة.";
+
+        // مربع "حذف لجميع المستخدمين" ومربع "نقطة الاستعادة" داخل نافذة التأكيد نفسها لسهولة الوصول بـ NVDA
+        var confirm = SafetyConfirmDialog.ConfirmWithOptions(
+            this,
+            title,
+            message,
+            "نعم، إزالة التطبيق",
+            new SafetyDialogOption("allUsers", "حذف نهائي لجميع المستخدمين ومنع عودته مع تحديثات ويندوز", DefaultChecked: false),
+            new SafetyDialogOption("restorePoint", "إنشاء نقطة استعادة للنظام قبل الحذف (موصى به)", DefaultChecked: _settings.CreateRestorePointBeforeChanges));
+
+        if (!confirm.Confirmed)
         {
-            confirmedCaution = SafetyConfirmDialog.Confirm(this, $"تحذير قبل حذف {app.DisplayNameAr}",
-                $"{decision.WarningMessageAr}{Environment.NewLine}{Environment.NewLine}هل تريد المتابعة وحذف ({app.DisplayNameAr})؟",
-                "نعم، حذف التطبيق");
-            if (!confirmedCaution)
-            {
-                _statusCallback("تم إلغاء حذف التطبيق.", false);
-                return;
-            }
+            _statusCallback("تم إلغاء إزالة التطبيق.", false);
+            return;
         }
-        else
-        {
-            if (!SafetyConfirmDialog.Confirm(this, "تأكيد إزالة تطبيق مرفق",
-                $"هل تريد إزالة التطبيق ({app.DisplayNameAr})؟",
-                "نعم، إزالة التطبيق"))
-                return;
-        }
+
+        bool removeAllUsers = confirm.GetOption("allUsers");
+        bool createRestorePoint = confirm.GetOption("restorePoint", _settings.CreateRestorePointBeforeChanges);
 
         _statusCallback($"جارٍ إزالة ({app.DisplayNameAr})...", false);
         var res = await _bloatwareService.RemoveAppAsync(
             app,
-            _chkRemoveProvisioned.Checked,
-            confirmedCaution,
-            _chkAutoRestorePoint.Checked);
+            removeProvisionedForAllUsers: removeAllUsers,
+            confirmedCaution: true,
+            createRestorePoint: createRestorePoint);
 
         _logger.Append("يدوي", $"حذف تطبيق: {app.DisplayNameAr}", res.Success, res.MessageAr);
         if (res.Success)
@@ -288,10 +307,13 @@ public sealed class BloatwarePanel : UserControl
 
     private async Task LoadServicesAsync(bool announce)
     {
+        bool onlyCurated = _serviceFilterCombo.SelectedIndex == 0;
+        bool includeProtected = _serviceFilterCombo.SelectedIndex == 2;
+
         _statusCallback("جارٍ قراءة خدمات ويندوز...", false);
         _services = await _bloatwareService.GetWindowsServicesAsync(
-            onlyCuratedOptional: _chkCuratedServicesOnly.Checked,
-            includeProtected: _chkShowProtected.Checked);
+            onlyCuratedOptional: onlyCurated,
+            includeProtected: includeProtected);
 
         _servicesList.BeginUpdate();
         _servicesList.Items.Clear();
@@ -341,22 +363,32 @@ public sealed class BloatwarePanel : UserControl
             return;
         }
 
-        bool confirmedCaution = false;
-        if (decision.RequiresConfirmation)
+        var actionNameAr = targetStartType == "disabled" ? "تعطيل الخدمة" : "تحويل الخدمة إلى يدوي";
+        var warnText = decision.RequiresConfirmation
+            ? $"{decision.WarningMessageAr}{Environment.NewLine}{Environment.NewLine}سيتم حفظ نسخة احتياطية للحالة الأصلية لتتمكن من استعادتها لاحقاً."
+            : $"سيتم تنفيذ ({actionNameAr}) للخدمة ({svc.ServiceName}) مع حفظ نسخة احتياطية لحالتها الأصلية.";
+
+        var confirm = SafetyConfirmDialog.ConfirmWithOptions(
+            this,
+            $"تأكيد {actionNameAr}: {svc.ServiceName}",
+            warnText,
+            $"نعم، {actionNameAr}",
+            new SafetyDialogOption("restorePoint", "إنشاء نقطة استعادة للنظام قبل التعديل (موصى به)", DefaultChecked: _settings.CreateRestorePointBeforeChanges));
+
+        if (!confirm.Confirmed)
         {
-            confirmedCaution = SafetyConfirmDialog.Confirm(this, $"تحذير قبل تعديل الخدمة {svc.ServiceName}",
-                $"{decision.WarningMessageAr}{Environment.NewLine}{Environment.NewLine}سيتم حفظ نسخة احتياطية للحالة الأصلية لتتمكن من التراجع لاحقاً. هل تريد المتابعة؟",
-                "نعم، تعديل الخدمة");
-            if (!confirmedCaution)
-            {
-                _statusCallback("تم إلغاء تعديل الخدمة.", false);
-                return;
-            }
+            _statusCallback("تم إلغاء تعديل الخدمة.", false);
+            return;
         }
 
         _statusCallback($"جارٍ تحديث الخدمة ({svc.ServiceName})...", false);
         var res = await _bloatwareService.SetServiceStartTypeAsync(
-            svc, targetStartType, confirmedCaution, _settings, _settingsStore, _chkAutoRestorePoint.Checked);
+            svc,
+            targetStartType,
+            confirmedCaution: true,
+            _settings,
+            _settingsStore,
+            confirm.GetOption("restorePoint", _settings.CreateRestorePointBeforeChanges));
 
         _logger.Append("يدوي", $"تعديل خدمة: {svc.ServiceName}", res.Success, res.MessageAr);
         await LoadServicesAsync(announce: false);

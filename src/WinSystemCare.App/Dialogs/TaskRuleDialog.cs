@@ -4,31 +4,45 @@ using WinSystemCare.Core.Models;
 namespace WinSystemCare.App.Dialogs;
 
 /// <summary>
-/// نافذة إضافة أو تعديل قاعدة مهمة مجدولة، مصممة للتنقل الكامل بلوحة المفاتيح وNVDA.
+/// نافذة إضافة أو تعديل قاعدة مهمة مجدولة بتخطيط ويندوز قياسي ومجمّع (أقل عدد ممكن من ضغطات Tab لـ NVDA).
 /// </summary>
 public sealed class TaskRuleDialog : Form
 {
+    private static readonly DayOfWeek[] OrderedWeekDays =
+    [
+        DayOfWeek.Saturday,
+        DayOfWeek.Sunday,
+        DayOfWeek.Monday,
+        DayOfWeek.Tuesday,
+        DayOfWeek.Wednesday,
+        DayOfWeek.Thursday,
+        DayOfWeek.Friday
+    ];
+
+    private static readonly (ScheduledActionFlags Flag, string LabelAr)[] ActionItems =
+    [
+        (ScheduledActionFlags.CleanTempFiles, "تنظيف الملفات المؤقتة وسجلات الأخطاء والصور المصغرة"),
+        (ScheduledActionFlags.CleanBrowserCaches, "تنظيف ذاكرة التخزين المؤقت للمتصفحات (الكاش فقط)"),
+        (ScheduledActionFlags.CleanWindowsUpdateCache, "تنظيف ذاكرة تحديثات ويندوز"),
+        (ScheduledActionFlags.EmptyRecycleBin, "تفريغ سلة المحذوفات نهائياً"),
+        (ScheduledActionFlags.OptimizeRamLight, "تحسين الرام السريع والآمن (Working Sets + Standby منخفض الأولوية)"),
+        (ScheduledActionFlags.OptimizeRamDeep, "تحسين الرام العميق (Standby الكامل + كاش النظام)"),
+        (ScheduledActionFlags.OptimizeDrives, "تحسين الأقراص الذكي (TRIM لـ SSD / Defrag لـ HDD)")
+    ];
+
     private readonly TextBox _nameBox;
     private readonly CheckBox _enabledBox;
-    private readonly CheckBox _actTemp;
-    private readonly CheckBox _actBrowsers;
-    private readonly CheckBox _actWinUpdate;
-    private readonly CheckBox _actRecycleBin;
-    private readonly CheckBox _actRamLight;
-    private readonly CheckBox _actRamDeep;
-    private readonly CheckBox _actDrives;
+    private readonly CheckedListBox _actionsList;
 
     private readonly ComboBox _freqCombo;
     private readonly NumericUpDown _hourNum;
     private readonly NumericUpDown _minuteNum;
+    private readonly CheckedListBox _daysList;
     private readonly NumericUpDown _dayOfMonthNum;
     private readonly NumericUpDown _intervalHoursNum;
     private readonly NumericUpDown _logonDelayNum;
-    private readonly Dictionary<DayOfWeek, CheckBox> _dayChecks = new();
 
-    private readonly CheckBox _skipBatteryBox;
-    private readonly CheckBox _onlyIdleBox;
-    private readonly CheckBox _notifyBox;
+    private readonly CheckedListBox _conditionsList;
 
     public ScheduledTaskRule ResultRule { get; private set; }
 
@@ -43,78 +57,77 @@ public sealed class TaskRuleDialog : Form
         MaximizeBox = false;
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterParent;
-        Width = 640;
-        Height = 640;
+        Width = 650;
+        Height = 680;
 
-        var scrollPanel = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(12) };
-        var mainStack = new FlowLayoutPanel
+        var layout = new TableLayoutPanel
         {
-            Dock = DockStyle.Top,
-            FlowDirection = FlowDirection.TopDown,
-            WrapContents = false,
-            AutoSize = true,
-            Width = 580
+            Dock = DockStyle.Fill,
+            Padding = new Padding(12),
+            RowCount = 5,
+            ColumnCount = 1
         };
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 76));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 165));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 112));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
 
         // 1. الاسم والتفعيل
-        var basicGroup = new GroupBox { Text = "بيانات المهمة", Width = 570, Height = 95, Padding = new Padding(8) };
-        var nameLabel = new Label { Text = "اسم المهمة:", Left = 460, Top = 28, AutoSize = true };
+        var basicGroup = new GroupBox { Text = "بيانات المهمة", Dock = DockStyle.Fill, Padding = new Padding(8) };
+        var basicTable = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 1, ColumnCount = 3 };
+        basicTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 88));
+        basicTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        basicTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 165));
+
+        basicTable.Controls.Add(new Label { Text = "اسم المهمة:", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight }, 0, 0);
         _nameBox = new TextBox
         {
-            Left = 20,
-            Top = 24,
-            Width = 430,
+            Dock = DockStyle.Fill,
             Text = ResultRule.Name,
             AccessibleName = "اسم المهمة المجدولة"
         };
         _enabledBox = new CheckBox
         {
-            Text = "تفعيل هذه المهمة تلقائياً",
-            Left = 280,
-            Top = 60,
-            AutoSize = true,
+            Text = "تفعيل المهمة تلقائياً",
+            Dock = DockStyle.Fill,
             Checked = ResultRule.IsEnabled,
             AccessibleName = "تفعيل المهمة المجدولة"
         };
-        basicGroup.Controls.AddRange([nameLabel, _nameBox, _enabledBox]);
+        basicTable.Controls.Add(_nameBox, 1, 0);
+        basicTable.Controls.Add(_enabledBox, 2, 0);
+        basicGroup.Controls.Add(basicTable);
 
-        // 2. المهام المطلوب تنفيذها
-        var actionsGroup = new GroupBox { Text = "المهام التي ستُنفذ تلقائياً", Width = 570, AutoSize = true, Padding = new Padding(10) };
-        var actionsFlow = new FlowLayoutPanel
+        // 2. المهام المطلوب تنفيذها (قائمة واحدة بدل 7 مربعات متفرقة)
+        var actionsGroup = new GroupBox { Text = "المهام التي ستُنفذ تلقائياً (تصفح بالأسهم وحدد بالمسافة)", Dock = DockStyle.Fill, Padding = new Padding(8) };
+        _actionsList = new CheckedListBox
         {
             Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.TopDown,
-            WrapContents = false,
-            AutoSize = true
+            CheckOnClick = true,
+            IntegralHeight = false,
+            AccessibleName = "قائمة مهام الصيانة داخل الجدول"
         };
-
-        _actTemp = MakeActionCheck("تنظيف الملفات المؤقتة وسجلات الأخطاء والصور المصغرة", ScheduledActionFlags.CleanTempFiles);
-        _actBrowsers = MakeActionCheck("تنظيف ذاكرة التخزين المؤقت للمتصفحات (الكاش فقط)", ScheduledActionFlags.CleanBrowserCaches);
-        _actWinUpdate = MakeActionCheck("تنظيف ذاكرة تحديثات ويندوز", ScheduledActionFlags.CleanWindowsUpdateCache);
-        _actRecycleBin = MakeActionCheck("تفريغ سلة المحذوفات نهائياً", ScheduledActionFlags.EmptyRecycleBin);
-        _actRamLight = MakeActionCheck("تحسين الرام السريع والآمن (Working Sets + Standby منخفض الأولوية)", ScheduledActionFlags.OptimizeRamLight);
-        _actRamDeep = MakeActionCheck("تحسين الرام العميق (Standby الكامل + كاش النظام)", ScheduledActionFlags.OptimizeRamDeep);
-        _actDrives = MakeActionCheck("تحسين الأقراص الذكي (TRIM لـ SSD / Defrag لـ HDD)", ScheduledActionFlags.OptimizeDrives);
-
-        actionsFlow.Controls.AddRange([_actTemp, _actBrowsers, _actWinUpdate, _actRecycleBin, _actRamLight, _actRamDeep, _actDrives]);
-        actionsGroup.Controls.Add(actionsFlow);
+        foreach (var (flag, label) in ActionItems)
+        {
+            _actionsList.Items.Add(label, ResultRule.Actions.HasFlag(flag));
+        }
+        actionsGroup.Controls.Add(_actionsList);
 
         // 3. التوقيت والتكرار
-        var scheduleGroup = new GroupBox { Text = "التوقيت والتكرار", Width = 570, AutoSize = true, Padding = new Padding(10) };
-        var schedStack = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.TopDown,
-            WrapContents = false,
-            AutoSize = true
-        };
+        var scheduleGroup = new GroupBox { Text = "التوقيت والتكرار", Dock = DockStyle.Fill, Padding = new Padding(8) };
+        var schedTable = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 2 };
+        schedTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58));
+        schedTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
+        schedTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+        schedTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+        schedTable.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        var freqRow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
-        freqRow.Controls.Add(new Label { Text = "نوع التكرار:", AutoSize = true, Margin = new Padding(4, 8, 4, 4) });
+        var freqRow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+        freqRow.Controls.Add(new Label { Text = "التكرار:", AutoSize = true, Margin = new Padding(4, 8, 4, 4) });
         _freqCombo = new ComboBox
         {
             DropDownStyle = ComboBoxStyle.DropDownList,
-            Width = 220,
+            Width = 210,
             AccessibleName = "نوع التكرار"
         };
         _freqCombo.Items.AddRange(["يومياً", "أسبوعياً", "شهرياً", "كل عدد ساعات", "عند تسجيل الدخول"]);
@@ -122,88 +135,85 @@ public sealed class TaskRuleDialog : Form
         _freqCombo.SelectedIndexChanged += (_, _) => UpdateScheduleFieldStates();
         freqRow.Controls.Add(_freqCombo);
 
-        var timeRow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
-        timeRow.Controls.Add(new Label { Text = "الساعة (0-23):", AutoSize = true, Margin = new Padding(4, 8, 4, 4) });
-        _hourNum = new NumericUpDown { Minimum = 0, Maximum = 23, Value = Math.Clamp(ResultRule.Hour, 0, 23), Width = 65, AccessibleName = "الساعة" };
-        timeRow.Controls.Add(_hourNum);
-        timeRow.Controls.Add(new Label { Text = "الدقيقة (0-59):", AutoSize = true, Margin = new Padding(12, 8, 4, 4) });
-        _minuteNum = new NumericUpDown { Minimum = 0, Maximum = 59, Value = Math.Clamp(ResultRule.Minute, 0, 59), Width = 65, AccessibleName = "الدقيقة" };
-        timeRow.Controls.Add(_minuteNum);
+        var clockRow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+        clockRow.Controls.Add(new Label { Text = "الساعة:", AutoSize = true, Margin = new Padding(4, 8, 4, 4) });
+        _hourNum = new NumericUpDown { Minimum = 0, Maximum = 23, Value = Math.Clamp(ResultRule.Hour, 0, 23), Width = 60, AccessibleName = "الساعة بنظام 24 ساعة" };
+        clockRow.Controls.Add(_hourNum);
+        clockRow.Controls.Add(new Label { Text = "الدقيقة:", AutoSize = true, Margin = new Padding(8, 8, 4, 4) });
+        _minuteNum = new NumericUpDown { Minimum = 0, Maximum = 59, Value = Math.Clamp(ResultRule.Minute, 0, 59), Width = 60, AccessibleName = "الدقيقة" };
+        clockRow.Controls.Add(_minuteNum);
 
-        var daysRow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, MaximumSize = new Size(540, 0) };
-        daysRow.Controls.Add(new Label { Text = "أيام الأسبوع:", AutoSize = true, Margin = new Padding(4, 6, 4, 4) });
-        foreach (var day in new[] { DayOfWeek.Saturday, DayOfWeek.Sunday, DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday })
-        {
-            var cb = new CheckBox
-            {
-                Text = ScheduledTaskRule.DayToArabic(day),
-                AutoSize = true,
-                Checked = ResultRule.WeeklyDays.Contains(day),
-                AccessibleName = $"يوم {ScheduledTaskRule.DayToArabic(day)}"
-            };
-            _dayChecks[day] = cb;
-            daysRow.Controls.Add(cb);
-        }
-
-        var extraRow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
-        extraRow.Controls.Add(new Label { Text = "يوم الشهر (1-28):", AutoSize = true, Margin = new Padding(4, 8, 4, 4) });
-        _dayOfMonthNum = new NumericUpDown { Minimum = 1, Maximum = 28, Value = Math.Clamp(ResultRule.DayOfMonth, 1, 28), Width = 60, AccessibleName = "يوم الشهر" };
+        var extraRow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+        extraRow.Controls.Add(new Label { Text = "يوم الشهر:", AutoSize = true, Margin = new Padding(4, 8, 4, 4) });
+        _dayOfMonthNum = new NumericUpDown { Minimum = 1, Maximum = 28, Value = Math.Clamp(ResultRule.DayOfMonth, 1, 28), Width = 55, AccessibleName = "يوم الشهر من 1 إلى 28" };
         extraRow.Controls.Add(_dayOfMonthNum);
-
-        extraRow.Controls.Add(new Label { Text = "كل (ساعات):", AutoSize = true, Margin = new Padding(10, 8, 4, 4) });
-        _intervalHoursNum = new NumericUpDown { Minimum = 1, Maximum = 24, Value = Math.Clamp(ResultRule.IntervalHours, 1, 24), Width = 60, AccessibleName = "الفاصل بالساعات" };
+        extraRow.Controls.Add(new Label { Text = "كل (ساعات):", AutoSize = true, Margin = new Padding(8, 8, 4, 4) });
+        _intervalHoursNum = new NumericUpDown { Minimum = 1, Maximum = 24, Value = Math.Clamp(ResultRule.IntervalHours, 1, 24), Width = 55, AccessibleName = "الفاصل الزمني بالساعات" };
         extraRow.Controls.Add(_intervalHoursNum);
 
-        extraRow.Controls.Add(new Label { Text = "تأخير بعد الإقلاع (دقائق):", AutoSize = true, Margin = new Padding(10, 8, 4, 4) });
-        _logonDelayNum = new NumericUpDown { Minimum = 0, Maximum = 60, Value = Math.Clamp(ResultRule.LogonDelayMinutes, 0, 60), Width = 60, AccessibleName = "تأخير الإقلاع بالدقائق" };
-        extraRow.Controls.Add(_logonDelayNum);
+        var logonRow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+        logonRow.Controls.Add(new Label { Text = "تأخير الإقلاع (دقائق):", AutoSize = true, Margin = new Padding(4, 8, 4, 4) });
+        _logonDelayNum = new NumericUpDown { Minimum = 0, Maximum = 60, Value = Math.Clamp(ResultRule.LogonDelayMinutes, 0, 60), Width = 60, AccessibleName = "تأخير التشغيل بعد تسجيل الدخول بالدقائق" };
+        logonRow.Controls.Add(_logonDelayNum);
 
-        schedStack.Controls.AddRange([freqRow, timeRow, daysRow, extraRow]);
-        scheduleGroup.Controls.Add(schedStack);
+        _daysList = new CheckedListBox
+        {
+            Dock = DockStyle.Fill,
+            CheckOnClick = true,
+            MultiColumn = true,
+            ColumnWidth = 105,
+            IntegralHeight = false,
+            AccessibleName = "أيام الأسبوع للتكرار الأسبوعي"
+        };
+        foreach (var day in OrderedWeekDays)
+        {
+            _daysList.Items.Add(ScheduledTaskRule.DayToArabic(day), ResultRule.WeeklyDays.Contains(day));
+        }
 
-        // 4. الشروط الذكية
-        var condGroup = new GroupBox { Text = "شروط التنفيذ", Width = 570, AutoSize = true, Padding = new Padding(10) };
-        var condFlow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, AutoSize = true };
-        _skipBatteryBox = new CheckBox { Text = "عدم التشغيل أثناء العمل على البطارية (لأجهزة اللابتوب)", AutoSize = true, Checked = ResultRule.SkipOnBattery };
-        _onlyIdleBox = new CheckBox { Text = "التشغيل فقط عندما يكون الجهاز في وضع الخمول", AutoSize = true, Checked = ResultRule.OnlyWhenIdle };
-        _notifyBox = new CheckBox { Text = "إظهار إشعار عند اكتمال المهمة", AutoSize = true, Checked = ResultRule.NotifyOnCompletion };
-        condFlow.Controls.AddRange([_skipBatteryBox, _onlyIdleBox, _notifyBox]);
-        condGroup.Controls.Add(condFlow);
+        schedTable.Controls.Add(freqRow, 0, 0);
+        schedTable.Controls.Add(clockRow, 1, 0);
+        schedTable.Controls.Add(extraRow, 0, 1);
+        schedTable.Controls.Add(logonRow, 1, 1);
+        schedTable.Controls.Add(_daysList, 0, 2);
+        schedTable.SetColumnSpan(_daysList, 2);
+        scheduleGroup.Controls.Add(schedTable);
 
-        mainStack.Controls.AddRange([basicGroup, actionsGroup, scheduleGroup, condGroup]);
-        scrollPanel.Controls.Add(mainStack);
+        // 4. الشروط الذكية (قائمة واحدة)
+        var condGroup = new GroupBox { Text = "شروط التنفيذ (تصفح بالأسهم وحدد بالمسافة)", Dock = DockStyle.Fill, Padding = new Padding(8) };
+        _conditionsList = new CheckedListBox
+        {
+            Dock = DockStyle.Fill,
+            CheckOnClick = true,
+            IntegralHeight = false,
+            AccessibleName = "شروط تنفيذ المهمة المجدولة"
+        };
+        _conditionsList.Items.Add("عدم التشغيل أثناء العمل على البطارية (لأجهزة اللابتوب)", ResultRule.SkipOnBattery);
+        _conditionsList.Items.Add("التشغيل فقط عندما يكون الجهاز في وضع الخمول", ResultRule.OnlyWhenIdle);
+        _conditionsList.Items.Add("إظهار إشعار عند اكتمال المهمة", ResultRule.NotifyOnCompletion);
+        condGroup.Controls.Add(_conditionsList);
 
-        // أزرار الحفظ والإلغاء
+        // 5. أزرار الحفظ والإلغاء
         var footer = new FlowLayoutPanel
         {
-            Dock = DockStyle.Bottom,
-            Height = 52,
-            Padding = new Padding(10, 8, 10, 8),
-            FlowDirection = FlowDirection.LeftToRight
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.LeftToRight,
+            Padding = new Padding(0, 6, 0, 0)
         };
-
         var cancelBtn = new Button { Text = "إلغاء", DialogResult = DialogResult.Cancel, Width = 120, Height = 34 };
         var saveBtn = new Button { Text = "حفظ المهمة المجدولة", Width = 180, Height = 34 };
         saveBtn.Click += OnSaveClick;
-
         footer.Controls.AddRange([cancelBtn, saveBtn]);
 
-        Controls.Add(scrollPanel);
-        Controls.Add(footer);
+        layout.Controls.Add(basicGroup, 0, 0);
+        layout.Controls.Add(actionsGroup, 0, 1);
+        layout.Controls.Add(scheduleGroup, 0, 2);
+        layout.Controls.Add(condGroup, 0, 3);
+        layout.Controls.Add(footer, 0, 4);
+
+        Controls.Add(layout);
         CancelButton = cancelBtn;
 
         UpdateScheduleFieldStates();
-    }
-
-    private CheckBox MakeActionCheck(string text, ScheduledActionFlags flag)
-    {
-        return new CheckBox
-        {
-            Text = text,
-            AutoSize = true,
-            Checked = ResultRule.Actions.HasFlag(flag),
-            AccessibleName = text
-        };
     }
 
     private void UpdateScheduleFieldStates()
@@ -212,7 +222,7 @@ public sealed class TaskRuleDialog : Form
         bool usesClock = freq is ScheduleFrequency.Daily or ScheduleFrequency.Weekly or ScheduleFrequency.Monthly;
         _hourNum.Enabled = usesClock;
         _minuteNum.Enabled = usesClock;
-        foreach (var cb in _dayChecks.Values) cb.Enabled = freq == ScheduleFrequency.Weekly;
+        _daysList.Enabled = freq == ScheduleFrequency.Weekly;
         _dayOfMonthNum.Enabled = freq == ScheduleFrequency.Monthly;
         _intervalHoursNum.Enabled = freq == ScheduleFrequency.EveryXHours;
         _logonDelayNum.Enabled = freq == ScheduleFrequency.OnLogon;
@@ -229,24 +239,27 @@ public sealed class TaskRuleDialog : Form
         }
 
         var flags = ScheduledActionFlags.None;
-        if (_actTemp.Checked) flags |= ScheduledActionFlags.CleanTempFiles;
-        if (_actBrowsers.Checked) flags |= ScheduledActionFlags.CleanBrowserCaches;
-        if (_actWinUpdate.Checked) flags |= ScheduledActionFlags.CleanWindowsUpdateCache;
-        if (_actRecycleBin.Checked) flags |= ScheduledActionFlags.EmptyRecycleBin;
-        if (_actRamLight.Checked) flags |= ScheduledActionFlags.OptimizeRamLight;
-        if (_actRamDeep.Checked) flags |= ScheduledActionFlags.OptimizeRamDeep;
-        if (_actDrives.Checked) flags |= ScheduledActionFlags.OptimizeDrives;
+        for (int i = 0; i < ActionItems.Length; i++)
+        {
+            if (_actionsList.GetItemChecked(i))
+                flags |= ActionItems[i].Flag;
+        }
 
         if (flags == ScheduledActionFlags.None)
         {
             NvdaHelper.Announce(this, "يرجى اختيار مهمة صيانة واحدة على الأقل.", urgent: true);
             MessageBox.Show(this, "يرجى اختيار مهمة صيانة واحدة على الأقل لتنفيذها.", "اختيار مطلوب", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            _actTemp.Focus();
+            _actionsList.Focus();
             return;
         }
 
         var freq = (ScheduleFrequency)Math.Max(0, _freqCombo.SelectedIndex);
-        var selectedDays = _dayChecks.Where(kv => kv.Value.Checked).Select(kv => kv.Key).ToList();
+        var selectedDays = new List<DayOfWeek>();
+        for (int i = 0; i < OrderedWeekDays.Length; i++)
+        {
+            if (_daysList.GetItemChecked(i))
+                selectedDays.Add(OrderedWeekDays[i]);
+        }
         if (freq == ScheduleFrequency.Weekly && selectedDays.Count == 0)
         {
             selectedDays.Add(DayOfWeek.Friday);
@@ -262,9 +275,9 @@ public sealed class TaskRuleDialog : Form
         ResultRule.DayOfMonth = (int)_dayOfMonthNum.Value;
         ResultRule.IntervalHours = (int)_intervalHoursNum.Value;
         ResultRule.LogonDelayMinutes = (int)_logonDelayNum.Value;
-        ResultRule.SkipOnBattery = _skipBatteryBox.Checked;
-        ResultRule.OnlyWhenIdle = _onlyIdleBox.Checked;
-        ResultRule.NotifyOnCompletion = _notifyBox.Checked;
+        ResultRule.SkipOnBattery = _conditionsList.GetItemChecked(0);
+        ResultRule.OnlyWhenIdle = _conditionsList.GetItemChecked(1);
+        ResultRule.NotifyOnCompletion = _conditionsList.GetItemChecked(2);
 
         DialogResult = DialogResult.OK;
         Close();

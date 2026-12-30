@@ -14,19 +14,20 @@ public sealed class SettingsSchedulerPanel : UserControl
     private readonly Action<string, bool> _statusCallback;
 
     // المجدول التلقائي
+    private readonly Label _rulesSummaryLabel;
     private readonly ListView _rulesList;
+    private readonly Button _btnEditRule;
+    private readonly Button _btnToggleRule;
+    private readonly Button _btnRunRule;
+    private readonly Button _btnDeleteRule;
 
-    // الإعدادات العامة والرام التلقائي
-    private readonly CheckBox _chkMinimizeToTray;
-    private readonly CheckBox _chkStartWithWindows;
-    private readonly CheckBox _chkAutoRestorePoint;
-    private readonly CheckBox _chkDeleteToRecycleBin;
-    private readonly CheckBox _chkAutoRamEnabled;
+    // الإعدادات العامة والرام التلقائي (مجمّعة بنمط ويندوز الرسمي)
+    private readonly CheckedListBox _generalOptionsList;
     private readonly NumericUpDown _numAutoRamThreshold;
     private readonly NumericUpDown _numAutoRamCooldown;
-    private readonly CheckBox _chkAutoRamNotifySpeech;
 
     // سجل التنفيذ
+    private readonly Label _logSummaryLabel;
     private readonly ListView _logList;
 
     public SettingsSchedulerPanel(
@@ -66,136 +67,220 @@ public sealed class SettingsSchedulerPanel : UserControl
             AccessibleName = "تبويبات الإعدادات والمجدول"
         };
 
-        // 1. المجدول التلقائي
         var schedTab = new TabPage("المجدول التلقائي") { Padding = new Padding(8) };
-        _rulesList = BuildSchedulerTab(schedTab);
+        (_rulesSummaryLabel, _rulesList, _btnEditRule, _btnToggleRule, _btnRunRule, _btnDeleteRule) = BuildSchedulerTab(schedTab);
 
-        // 2. الإعدادات العامة والتحسين التلقائي للرام
         var generalTab = new TabPage("الإعدادات العامة والرام التلقائي") { Padding = new Padding(8) };
-        (_chkMinimizeToTray, _chkStartWithWindows, _chkAutoRestorePoint, _chkDeleteToRecycleBin,
-            _chkAutoRamEnabled, _numAutoRamThreshold, _numAutoRamCooldown, _chkAutoRamNotifySpeech) = BuildGeneralTab(generalTab);
+        (_generalOptionsList, _numAutoRamThreshold, _numAutoRamCooldown) = BuildGeneralTab(generalTab);
 
-        // 3. سجل التنفيذ
         var logTab = new TabPage("سجل التنفيذ") { Padding = new Padding(8) };
-        _logList = BuildLogTab(logTab);
+        (_logSummaryLabel, _logList) = BuildLogTab(logTab);
 
         tabs.TabPages.AddRange([schedTab, generalTab, logTab]);
+        tabs.SelectedIndexChanged += (_, _) =>
+        {
+            if (tabs.SelectedIndex == 0) RefreshRulesList();
+            else if (tabs.SelectedIndex == 1) LoadGeneralSettingsIntoControls();
+            else if (tabs.SelectedIndex == 2) RefreshLogList();
+        };
+
         root.Controls.Add(tabs, 0, 1);
         Controls.Add(root);
 
-        RefreshRulesList();
-        RefreshLogList();
+        RefreshAllViews();
     }
 
-    private ListView BuildSchedulerTab(TabPage tab)
+    private (Label, ListView, Button, Button, Button, Button) BuildSchedulerTab(TabPage tab)
     {
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
 
-        layout.Controls.Add(new Label
+        var summaryLabel = new Label
         {
-            Text = "تُسجّل المهام هنا في مجدول مهام ويندوز (Windows Task Scheduler) لتعمل تلقائياً في مواعيدها حتى بعد إغلاق النافذة.",
-            AutoSize = true,
-            Margin = new Padding(4, 4, 4, 8)
-        }, 0, 0);
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleRight,
+            AccessibleName = "ملخص المهام المجدولة"
+        };
 
         var list = NvdaHelper.CreateAccessibleListView(
             "قائمة المهام المجدولة",
-            "يعرض المهام المجدولة ومواعيدها وحالتها وآخر تنفيذ");
+            "اضغط Enter لتعديل المهمة أو Delete لحذفها أو Shift+F10 لقائمة الخيارات.");
         list.Columns.Add("اسم المهمة", 180);
         list.Columns.Add("الحالة", 80);
-        list.Columns.Add("التوقيت والتكرار", 210);
-        list.Columns.Add("المهام المختارة", 260);
-        list.Columns.Add("آخر تنفيذ", 160);
+        list.Columns.Add("التوقيت والتكرار", 215);
+        list.Columns.Add("المهام المختارة", 265);
+        list.Columns.Add("آخر تنفيذ", 155);
+        list.SelectedIndexChanged += (_, _) => UpdateRuleButtons();
+        list.KeyDown += async (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter && GetSelectedRule() != null)
+            {
+                e.Handled = true;
+                await EditSelectedRuleAsync();
+            }
+            else if (e.KeyCode == Keys.Delete && GetSelectedRule() != null)
+            {
+                e.Handled = true;
+                await DeleteSelectedRuleAsync();
+            }
+        };
 
-        var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
-        bar.Controls.Add(NvdaHelper.CreateAccessibleButton("إضافة مهمة مجدولة", "إنشاء قاعدة جدولة جديدة", async (_, _) => await AddRuleAsync(), 165));
-        bar.Controls.Add(NvdaHelper.CreateAccessibleButton("تعديل المحددة", "تعديل إعدادات المهمة المجدولة المحددة", async (_, _) => await EditSelectedRuleAsync(), 140));
-        bar.Controls.Add(NvdaHelper.CreateAccessibleButton("تفعيل / تعطيل", "تغيير حالة تفعيل المهمة المحددة", async (_, _) => await ToggleSelectedRuleAsync(), 135));
-        bar.Controls.Add(NvdaHelper.CreateAccessibleButton("تشغيل الآن للتجربة", "تنفيذ المهمة المجدولة المحددة فوراً للتحقق من عملها", async (_, _) => await RunSelectedRuleNowAsync(), 165));
-        bar.Controls.Add(NvdaHelper.CreateAccessibleButton("حذف المهمة", "حذف المهمة المجدولة وإزالتها من مجدول ويندوز", async (_, _) => await DeleteSelectedRuleAsync(), 125));
+        var ruleMenu = new ContextMenuStrip { RightToLeft = RightToLeft.Yes };
+        ruleMenu.Items.Add("تعديل المهمة المحددة...", null, async (_, _) => await EditSelectedRuleAsync());
+        ruleMenu.Items.Add("تفعيل / تعطيل المهمة", null, async (_, _) => await ToggleSelectedRuleAsync());
+        ruleMenu.Items.Add("تشغيل الآن للتجربة", null, async (_, _) => await RunSelectedRuleNowAsync());
+        ruleMenu.Items.Add(new ToolStripSeparator());
+        ruleMenu.Items.Add("حذف المهمة...", null, async (_, _) => await DeleteSelectedRuleAsync());
+        list.ContextMenuStrip = ruleMenu;
 
+        var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+        var btnAdd = NvdaHelper.CreateAccessibleButton("إضافة مهمة مجدولة...", "إنشاء قاعدة جدولة جديدة تعمل تلقائياً في ويندوز", async (_, _) => await AddRuleAsync(), 170);
+        var btnEdit = NvdaHelper.CreateAccessibleButton("تعديل...", "تعديل المهمة المجدولة المحددة", async (_, _) => await EditSelectedRuleAsync(), 110);
+        var btnToggle = NvdaHelper.CreateAccessibleButton("تفعيل / تعطيل", "تغيير حالة تفعيل المهمة المحددة", async (_, _) => await ToggleSelectedRuleAsync(), 130);
+        var btnRun = NvdaHelper.CreateAccessibleButton("تشغيل الآن", "تنفيذ المهمة المجدولة المحددة فوراً للتجربة", async (_, _) => await RunSelectedRuleNowAsync(), 120);
+        var btnDelete = NvdaHelper.CreateAccessibleButton("حذف...", "حذف المهمة المجدولة وإزالتها من مجدول ويندوز", async (_, _) => await DeleteSelectedRuleAsync(), 105);
+
+        bar.Controls.AddRange([btnAdd, btnEdit, btnToggle, btnRun, btnDelete]);
+
+        layout.Controls.Add(summaryLabel, 0, 0);
         layout.Controls.Add(list, 0, 1);
         layout.Controls.Add(bar, 0, 2);
         tab.Controls.Add(layout);
 
-        return list;
+        return (summaryLabel, list, btnEdit, btnToggle, btnRun, btnDelete);
     }
 
-    private (CheckBox, CheckBox, CheckBox, CheckBox, CheckBox, NumericUpDown, NumericUpDown, CheckBox) BuildGeneralTab(TabPage tab)
+    private (CheckedListBox, NumericUpDown, NumericUpDown) BuildGeneralTab(TabPage tab)
     {
-        var stack = new FlowLayoutPanel
+        // تخطيط جدولي صريح وثابت (بدون AutoSize مع Dock.Fill) لضمان وضوح جميع الخيارات وعدم قصّها
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 118));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+
+        var optionsGroup = new GroupBox
+        {
+            Text = "خيارات التطبيق والأمان والرام التلقائي (تصفح بالأسهم وحدد بالمسافة)",
+            Dock = DockStyle.Fill,
+            Padding = new Padding(10)
+        };
+
+        var optionsList = new CheckedListBox
         {
             Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.TopDown,
-            WrapContents = false,
-            AutoScroll = true,
-            Padding = new Padding(8)
+            CheckOnClick = true,
+            IntegralHeight = false,
+            AccessibleName = "قائمة الإعدادات العامة",
+            AccessibleDescription = "استخدم الأسهم ومفتاح المسافة لتفعيل أو تعطيل كل إعداد ثم اضغط حفظ جميع الإعدادات"
         };
-
-        var genGroup = new GroupBox { Text = "سلوك التطبيق والأمان", Width = 680, AutoSize = true, Padding = new Padding(10) };
-        var genFlow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, AutoSize = true };
-
-        var chkTray = new CheckBox { Text = "تصغير التطبيق إلى علبة النظام (System Tray) عند إغلاق النافذة لمتابعة المراقبة بالخلفية", AutoSize = true, Checked = _settings.MinimizeToTrayOnClose };
-        var chkStartup = new CheckBox { Text = "تشغيل الأداة تلقائياً في الخلفية عند بدء تشغيل ويندوز", AutoSize = true, Checked = _settings.StartWithWindows };
-        var chkRestore = new CheckBox { Text = "إنشاء نقطة استعادة للنظام تلقائياً قبل حذف التطبيقات أو تعديل الخدمات", AutoSize = true, Checked = _settings.CreateRestorePointBeforeChanges };
-        var chkRecycle = new CheckBox { Text = "نقل الملفات الكبيرة والمكررة المحذوفة إلى سلة المحذوفات بدلاً من الحذف النهائي", AutoSize = true, Checked = _settings.DeletePersonalFilesToRecycleBin };
-
-        genFlow.Controls.AddRange([chkTray, chkStartup, chkRestore, chkRecycle]);
-        genGroup.Controls.Add(genFlow);
-
-        var ramGroup = new GroupBox { Text = "التحسين التلقائي الذكي للرام حسب نسبة الاستهلاك", Width = 680, AutoSize = true, Padding = new Padding(10) };
-        var ramFlow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, AutoSize = true };
-
-        var chkAutoRam = new CheckBox { Text = "تفعيل التحسين التلقائي للرام عند تجاوز نسبة استخدام محددة", AutoSize = true, Checked = _settings.AutoRamOptimizeEnabled };
-
-        var thresholdRow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
-        thresholdRow.Controls.Add(new Label { Text = "بدء التحسين تلقائياً عند تجاوز الرام نسبة (%):", AutoSize = true, Margin = new Padding(4, 8, 4, 4) });
-        var numThreshold = new NumericUpDown { Minimum = 50, Maximum = 95, Value = Math.Clamp(_settings.AutoRamThresholdPercent, 50, 95), Width = 70, AccessibleName = "نسبة استهلاك الرام للتنظيف التلقائي" };
-        thresholdRow.Controls.Add(numThreshold);
-
-        thresholdRow.Controls.Add(new Label { Text = "أقل فاصل زمني بين التنظيفات (دقائق):", AutoSize = true, Margin = new Padding(14, 8, 4, 4) });
-        var numCooldown = new NumericUpDown { Minimum = 5, Maximum = 240, Value = Math.Clamp(_settings.AutoRamCooldownMinutes, 5, 240), Width = 70, AccessibleName = "الفاصل الزمني بين تنظيفات الرام التلقائية بالدقائق" };
-        thresholdRow.Controls.Add(numCooldown);
-
-        var chkNotifySpeech = new CheckBox
+        optionsList.Items.Add("تصغير التطبيق إلى علبة النظام (System Tray) عند إغلاق النافذة لمتابعة المراقبة بالخلفية", false);
+        optionsList.Items.Add("تشغيل الأداة تلقائياً في الخلفية عند بدء تشغيل ويندوز", false);
+        optionsList.Items.Add("إنشاء نقطة استعادة للنظام تلقائياً قبل حذف التطبيقات أو تعديل الخدمات (موصى به)", false);
+        optionsList.Items.Add("نقل الملفات الكبيرة والمكررة المحذوفة إلى سلة المحذوفات بدلاً من الحذف النهائي", false);
+        optionsList.Items.Add("تفعيل التحسين التلقائي الذكي للرام عند تجاوز النسبة المحددة أدناه", false);
+        optionsList.Items.Add("إعلان نتيجة التنظيف التلقائي للرام صوتياً عبر NVDA (معطّل افتراضياً منعاً للمقاطعة)", false);
+        optionsList.ItemCheck += (_, e) =>
         {
-            Text = "إعلان نتيجة التنظيف التلقائي للرام صوتياً عبر NVDA (معطّل افتراضياً منعاً لمقاطعتك أثناء العمل)",
-            AutoSize = true,
-            Checked = _settings.AutoRamNotifyViaScreenReader
+            if (e.Index == 4)
+            {
+                bool willEnable = e.NewValue == CheckState.Checked;
+                BeginInvoke(() => UpdateAutoRamInputsEnabled(willEnable));
+            }
+        };
+        optionsGroup.Controls.Add(optionsList);
+
+        var ramValuesGroup = new GroupBox
+        {
+            Text = "حدود التحسين التلقائي للرام",
+            Dock = DockStyle.Fill,
+            Padding = new Padding(10)
         };
 
-        ramFlow.Controls.AddRange([chkAutoRam, thresholdRow, chkNotifySpeech]);
-        ramGroup.Controls.Add(ramFlow);
+        var ramTable = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 2 };
+        ramTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 360));
+        ramTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        ramTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+        ramTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
 
-        var saveBtn = NvdaHelper.CreateAccessibleButton("حفظ جميع الإعدادات", "حفظ التغييرات وتطبيق خيار بدء التشغيل التلقائي", async (_, _) => await SaveGeneralSettingsAsync(), 190);
+        var lblThreshold = new Label
+        {
+            Text = "نسبة استهلاك الرام لبدء التحسين التلقائي (%):",
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleRight
+        };
+        var numThreshold = new NumericUpDown
+        {
+            Minimum = 50,
+            Maximum = 95,
+            Value = 82,
+            Width = 90,
+            AccessibleName = "نسبة استهلاك الرام لبدء التحسين التلقائي بالمئة"
+        };
 
-        stack.Controls.AddRange([genGroup, ramGroup, saveBtn]);
-        tab.Controls.Add(stack);
+        var lblCooldown = new Label
+        {
+            Text = "أقل فاصل زمني بين عمليات التحسين التلقائي (دقائق):",
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleRight
+        };
+        var numCooldown = new NumericUpDown
+        {
+            Minimum = 5,
+            Maximum = 240,
+            Value = 15,
+            Width = 90,
+            AccessibleName = "أقل فاصل زمني بين عمليات التحسين التلقائي للرام بالدقائق"
+        };
 
-        return (chkTray, chkStartup, chkRestore, chkRecycle, chkAutoRam, numThreshold, numCooldown, chkNotifySpeech);
+        ramTable.Controls.Add(lblThreshold, 0, 0);
+        ramTable.Controls.Add(numThreshold, 1, 0);
+        ramTable.Controls.Add(lblCooldown, 0, 1);
+        ramTable.Controls.Add(numCooldown, 1, 1);
+        ramValuesGroup.Controls.Add(ramTable);
+
+        var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Padding = new Padding(0, 6, 0, 0) };
+        footer.Controls.Add(NvdaHelper.CreateAccessibleButton(
+            "حفظ جميع الإعدادات",
+            "حفظ الإعدادات وتطبيق التغييرات فوراً",
+            async (_, _) => await SaveGeneralSettingsAsync(),
+            190));
+
+        layout.Controls.Add(optionsGroup, 0, 0);
+        layout.Controls.Add(ramValuesGroup, 0, 1);
+        layout.Controls.Add(footer, 0, 2);
+        tab.Controls.Add(layout);
+
+        return (optionsList, numThreshold, numCooldown);
     }
 
-    private ListView BuildLogTab(TabPage tab)
+    private (Label, ListView) BuildLogTab(TabPage tab)
     {
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
 
-        var list = NvdaHelper.CreateAccessibleListView("سجل تنفيذ المهام", "يعرض سجل جميع المهام اليدوية والمجدولة ونتائجها");
+        var summaryLabel = new Label
+        {
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleRight,
+            AccessibleName = "ملخص سجل التنفيذ"
+        };
+
+        var list = NvdaHelper.CreateAccessibleListView("سجل تنفيذ المهام", "يعرض سجل جميع المهام اليدوية والمجدولة ونتائجها بترتيب الأحدث أولاً");
         list.Columns.Add("التاريخ والوقت", 150);
         list.Columns.Add("المصدر", 115);
         list.Columns.Add("الإجراء", 185);
         list.Columns.Add("الحالة", 80);
         list.Columns.Add("التفاصيل", 360);
 
-        var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
-        bar.Controls.Add(NvdaHelper.CreateAccessibleButton("تحديث السجل", "إعادة تحميل سجل العمليات", (_, _) =>
+        var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+        bar.Controls.Add(NvdaHelper.CreateAccessibleButton("تحديث السجل", "إعادة قراءة سجل العمليات من القرص", (_, _) =>
         {
             RefreshLogList();
-            _statusCallback("تم تحديث سجل التنفيذ.", false);
+            _statusCallback(_logSummaryLabel.Text, false);
         }, 135));
         bar.Controls.Add(NvdaHelper.CreateAccessibleButton("مسح السجل", "حذف جميع السجلات المحفوظة", (_, _) =>
         {
@@ -204,11 +289,39 @@ public sealed class SettingsSchedulerPanel : UserControl
             _statusCallback("تم مسح سجل التنفيذ.", false);
         }, 125));
 
-        layout.Controls.Add(list, 0, 0);
-        layout.Controls.Add(bar, 0, 1);
+        layout.Controls.Add(summaryLabel, 0, 0);
+        layout.Controls.Add(list, 0, 1);
+        layout.Controls.Add(bar, 0, 2);
         tab.Controls.Add(layout);
 
-        return list;
+        return (summaryLabel, list);
+    }
+
+    public void RefreshAllViews()
+    {
+        RefreshRulesList();
+        LoadGeneralSettingsIntoControls();
+        RefreshLogList();
+    }
+
+    private void LoadGeneralSettingsIntoControls()
+    {
+        _generalOptionsList.SetItemChecked(0, _settings.MinimizeToTrayOnClose);
+        _generalOptionsList.SetItemChecked(1, _settings.StartWithWindows);
+        _generalOptionsList.SetItemChecked(2, _settings.CreateRestorePointBeforeChanges);
+        _generalOptionsList.SetItemChecked(3, _settings.DeletePersonalFilesToRecycleBin);
+        _generalOptionsList.SetItemChecked(4, _settings.AutoRamOptimizeEnabled);
+        _generalOptionsList.SetItemChecked(5, _settings.AutoRamNotifyViaScreenReader);
+
+        _numAutoRamThreshold.Value = Math.Clamp(_settings.AutoRamThresholdPercent, 50, 95);
+        _numAutoRamCooldown.Value = Math.Clamp(_settings.AutoRamCooldownMinutes, 5, 240);
+        UpdateAutoRamInputsEnabled(_settings.AutoRamOptimizeEnabled);
+    }
+
+    private void UpdateAutoRamInputsEnabled(bool enabled)
+    {
+        _numAutoRamThreshold.Enabled = enabled;
+        _numAutoRamCooldown.Enabled = enabled;
     }
 
     public void RefreshRulesList()
@@ -225,6 +338,23 @@ public sealed class SettingsSchedulerPanel : UserControl
             _rulesList.Items.Add(item);
         }
         _rulesList.EndUpdate();
+
+        int total = _settings.ScheduledRules.Count;
+        int active = _settings.ScheduledRules.Count(r => r.IsEnabled);
+        _rulesSummaryLabel.Text = total == 0
+            ? "لا توجد مهام مجدولة حالياً — اضغط (إضافة مهمة مجدولة...) لإنشاء أول مهمة تلقائية."
+            : $"عدد المهام المجدولة: {total} (المفعّلة: {active}) — تُسجَّل تلقائياً في Windows Task Scheduler.";
+
+        UpdateRuleButtons();
+    }
+
+    private void UpdateRuleButtons()
+    {
+        bool hasSelection = GetSelectedRule() != null;
+        _btnEditRule.Enabled = hasSelection;
+        _btnToggleRule.Enabled = hasSelection;
+        _btnRunRule.Enabled = hasSelection;
+        _btnDeleteRule.Enabled = hasSelection;
     }
 
     public void RefreshLogList()
@@ -242,6 +372,10 @@ public sealed class SettingsSchedulerPanel : UserControl
             _logList.Items.Add(item);
         }
         _logList.EndUpdate();
+
+        _logSummaryLabel.Text = entries.Count == 0
+            ? "سجل التنفيذ فارغ حالياً — ستُسجّل هنا نتائج المهام اليدوية والمجدولة فور تنفيذها."
+            : $"عدد العمليات المسجلة: {entries.Count} عملية (الأحدث في الأعلى).";
     }
 
     private ScheduledTaskRule? GetSelectedRule()
@@ -345,17 +479,21 @@ public sealed class SettingsSchedulerPanel : UserControl
 
     private async Task SaveGeneralSettingsAsync()
     {
-        bool startupChanged = _settings.StartWithWindows != _chkStartWithWindows.Checked;
-        _settings.MinimizeToTrayOnClose = _chkMinimizeToTray.Checked;
-        _settings.StartWithWindows = _chkStartWithWindows.Checked;
-        _settings.CreateRestorePointBeforeChanges = _chkAutoRestorePoint.Checked;
-        _settings.DeletePersonalFilesToRecycleBin = _chkDeleteToRecycleBin.Checked;
-        _settings.AutoRamOptimizeEnabled = _chkAutoRamEnabled.Checked;
+        bool newStartWithWindows = _generalOptionsList.GetItemChecked(1);
+        bool startupChanged = _settings.StartWithWindows != newStartWithWindows;
+
+        _settings.MinimizeToTrayOnClose = _generalOptionsList.GetItemChecked(0);
+        _settings.StartWithWindows = newStartWithWindows;
+        _settings.CreateRestorePointBeforeChanges = _generalOptionsList.GetItemChecked(2);
+        _settings.DeletePersonalFilesToRecycleBin = _generalOptionsList.GetItemChecked(3);
+        _settings.AutoRamOptimizeEnabled = _generalOptionsList.GetItemChecked(4);
+        _settings.AutoRamNotifyViaScreenReader = _generalOptionsList.GetItemChecked(5);
         _settings.AutoRamThresholdPercent = (int)_numAutoRamThreshold.Value;
         _settings.AutoRamCooldownMinutes = (int)_numAutoRamCooldown.Value;
-        _settings.AutoRamNotifyViaScreenReader = _chkAutoRamNotifySpeech.Checked;
 
         _settingsStore.Save(_settings);
+        _logger.Append("الإعدادات", "حفظ الإعدادات العامة", true, "تم حفظ تفضيلات الأداة وإعدادات الرام التلقائي.");
+        RefreshLogList();
 
         if (startupChanged)
         {

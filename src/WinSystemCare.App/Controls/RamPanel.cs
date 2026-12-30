@@ -15,14 +15,10 @@ public sealed class RamPanel : UserControl
     private readonly Action<string, bool> _statusCallback;
 
     private readonly TextBox _ramDetailsBox;
-    private readonly CheckBox _chkTrimWorkingSets;
-    private readonly CheckBox _chkPurgeLowStandby;
-    private readonly CheckBox _chkPurgeFullStandby;
-    private readonly CheckBox _chkFlushFileCache;
-    private readonly CheckBox _chkFlushModified;
+    private readonly CheckedListBox _cleanOptionsList;
 
     private readonly TextBox _searchBox;
-    private readonly CheckBox _showProtectedCheck;
+    private readonly ComboBox _procFilterCombo;
     private readonly ListView _processList;
     private readonly Button _btnTrimProcess;
     private readonly Button _btnCloseProcess;
@@ -51,78 +47,105 @@ public sealed class RamPanel : UserControl
         {
             Dock = DockStyle.Fill,
             Padding = new Padding(10),
-            RowCount = 5,
+            RowCount = 4,
             ColumnCount = 1
         };
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 92));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 88));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 148));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         layout.Controls.Add(NvdaHelper.CreateHeading("إدارة وتحسين الرام — مع حد أمان صارم لحماية ويندوز وNVDA"), 0, 0);
 
-        // 1. تفاصيل الذاكرة الحية (بدون إعلان تلقائي مزعج لـ NVDA)
-        var detailsGroup = new GroupBox { Text = "تفاصيل الذاكرة الحالية", Dock = DockStyle.Fill, Padding = new Padding(6) };
+        // 1. تفاصيل الذاكرة الحالية
+        var detailsGroup = new GroupBox { Text = "تفاصيل الذاكرة الحالية (Ctrl+Shift+R للإعلان الصوتي)", Dock = DockStyle.Fill, Padding = new Padding(6) };
         _ramDetailsBox = new TextBox
         {
             Multiline = true,
             ReadOnly = true,
             Dock = DockStyle.Fill,
             BackColor = SystemColors.Window,
-            AccessibleName = "تفاصيل استهلاك الرام",
-            AccessibleDescription = "قراءة تفصيلية للذاكرة. اضغط Ctrl+Shift+R للإعلان الصوتي الفوري عبر NVDA."
+            AccessibleName = "تفاصيل استهلاك الرام"
         };
         detailsGroup.Controls.Add(_ramDetailsBox);
         layout.Controls.Add(detailsGroup, 0, 1);
 
-        // 2. خيارات تنظيف الرام
-        var cleanGroup = new GroupBox { Text = "خيارات تنظيف الرام (يتحكم بها المستخدم)", Dock = DockStyle.Fill, AutoSize = true, Padding = new Padding(8) };
-        var cleanStack = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
+        // 2. خيارات تنظيف الرام مجمّعة في قائمة واحدة (Tab واحد + الأسهم + المسافة)
+        var cleanGroup = new GroupBox { Text = "خيارات تنظيف الرام (تصفح بالأسهم وحدد بالمسافة)", Dock = DockStyle.Fill, Padding = new Padding(8) };
+        var cleanGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
+        cleanGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        cleanGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 195));
 
-        _chkTrimWorkingSets = new CheckBox { Text = "تقليص ذاكرة العمل للعمليات غير المحمية (آمن)", AutoSize = true, Checked = true };
-        _chkPurgeLowStandby = new CheckBox { Text = "تفريغ Standby منخفض الأولوية (آمن)", AutoSize = true, Checked = true };
-        _chkPurgeFullStandby = new CheckBox { Text = "تفريغ Standby بالكامل (متقدم)", AutoSize = true, Checked = false };
-        _chkFlushFileCache = new CheckBox { Text = "تفريغ كاش ملفات النظام (متقدم)", AutoSize = true, Checked = false };
-        _chkFlushModified = new CheckBox { Text = "تفريغ الصفحات المعدّلة (متقدم)", AutoSize = true, Checked = false };
+        _cleanOptionsList = new CheckedListBox
+        {
+            Dock = DockStyle.Fill,
+            CheckOnClick = true,
+            IntegralHeight = false,
+            AccessibleName = "قائمة خيارات تنظيف الرام",
+            AccessibleDescription = "استخدم الأسهم ومفتاح المسافة لتحديد خيارات تنظيف الرام"
+        };
+        _cleanOptionsList.Items.Add("تقليص ذاكرة العمل للعمليات غير المحمية (آمن)", true);
+        _cleanOptionsList.Items.Add("تفريغ قائمة الانتظار Standby منخفضة الأولوية (آمن)", true);
+        _cleanOptionsList.Items.Add("تفريغ قائمة الانتظار Standby بالكامل (متقدم)", false);
+        _cleanOptionsList.Items.Add("تفريغ ذاكرة التخزين المؤقت لملفات النظام (متقدم)", false);
+        _cleanOptionsList.Items.Add("تفريغ قائمة الصفحات المعدّلة Modified Page List (متقدم)", false);
 
-        var btnOptimizeNow = NvdaHelper.CreateAccessibleButton(
+        var cleanBtnPanel = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            Padding = new Padding(6, 4, 6, 4)
+        };
+        cleanBtnPanel.Controls.Add(NvdaHelper.CreateAccessibleButton(
             "تنظيف الرام الآن",
-            "تنفيذ خيارات تنظيف الرام المحددة مع استثناء جميع العمليات المحمية وقارئ الشاشة NVDA",
+            "تنفيذ خيارات تنظيف الرام المحددة في القائمة مع حماية NVDA ونواة النظام",
             async (_, _) => await RunRamOptimizationAsync(),
-            160);
+            175));
+        cleanBtnPanel.Controls.Add(NvdaHelper.CreateAccessibleButton(
+            "إعلان الرام لـ NVDA",
+            "قراءة ملخص حالة الرام صوتياً الآن",
+            (_, _) => AnnounceRamNow(),
+            175));
 
-        cleanStack.Controls.AddRange([_chkTrimWorkingSets, _chkPurgeLowStandby, _chkPurgeFullStandby, _chkFlushFileCache, _chkFlushModified, btnOptimizeNow]);
-        cleanGroup.Controls.Add(cleanStack);
+        cleanGrid.Controls.Add(_cleanOptionsList, 0, 0);
+        cleanGrid.Controls.Add(cleanBtnPanel, 1, 0);
+        cleanGroup.Controls.Add(cleanGrid);
         layout.Controls.Add(cleanGroup, 0, 2);
 
-        // 3. جدول العمليات مع البحث والتصفية
-        var procGroup = new GroupBox { Text = "العمليات المستهلكة للرام (مرتبة من الأعلى استهلاكاً)", Dock = DockStyle.Fill, Padding = new Padding(8) };
-        var procLayout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
-        procLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        // 3. جدول العمليات والتحكم بها
+        var procGroup = new GroupBox { Text = "العمليات المستهلكة للرام (استخدم Shift+F10 لقائمة الإجراءات السريعة)", Dock = DockStyle.Fill, Padding = new Padding(8) };
+        var procLayout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
+        procLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
         procLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        procLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
 
-        var filterBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
-        filterBar.Controls.Add(new Label { Text = "بحث عن عملية:", AutoSize = true, Margin = new Padding(4, 8, 4, 4) });
-        _searchBox = new TextBox { Width = 220, AccessibleName = "البحث في قائمة العمليات" };
+        var filterBar = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+        filterBar.Controls.Add(new Label { Text = "بحث:", AutoSize = true, Margin = new Padding(4, 9, 4, 4) });
+        _searchBox = new TextBox { Width = 200, AccessibleName = "البحث في العمليات" };
         _searchBox.TextChanged += (_, _) => RenderProcesses();
         filterBar.Controls.Add(_searchBox);
 
-        _showProtectedCheck = new CheckBox
+        filterBar.Controls.Add(new Label { Text = "عرض:", AutoSize = true, Margin = new Padding(10, 9, 4, 4) });
+        _procFilterCombo = new ComboBox
         {
-            Text = "إظهار العمليات المحمية (للقراءة فقط - مقفلة)",
-            AutoSize = true,
-            Checked = true,
-            Margin = new Padding(10, 6, 4, 4)
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Width = 235,
+            AccessibleName = "تصفية عرض العمليات"
         };
-        _showProtectedCheck.CheckedChanged += (_, _) => RenderProcesses();
-        filterBar.Controls.Add(_showProtectedCheck);
-
-        filterBar.Controls.Add(NvdaHelper.CreateAccessibleButton("تحديث العمليات", "إعادة قراءة استهلاك الرام للعمليات", (_, _) => RefreshRamAndProcesses(announce: true), 140));
+        _procFilterCombo.Items.AddRange(
+        [
+            "جميع العمليات (المحمية مقفلة)",
+            "العمليات القابلة للتعديل فقط"
+        ]);
+        _procFilterCombo.SelectedIndex = 0;
+        _procFilterCombo.SelectedIndexChanged += (_, _) => RenderProcesses();
+        filterBar.Controls.Add(_procFilterCombo);
+        filterBar.Controls.Add(NvdaHelper.CreateAccessibleButton("تحديث العمليات", "إعادة قراءة استهلاك الرام للعمليات", (_, _) => RefreshRamAndProcesses(announce: true), 135));
 
         _processList = NvdaHelper.CreateAccessibleListView(
             "جدول العمليات المستهلكة للرام",
-            "يعرض اسم العملية واستهلاك الرام ومستوى الأمان النصي الصريح. العمليات المحمية مقفلة ضد الإغلاق.");
+            "اضغط Shift+F10 لفتح قائمة الإجراءات على العملية المحددة. العمليات المحمية مقفلة تلقائياً.");
         _processList.Columns.Add("اسم العملية", 190);
         _processList.Columns.Add("المعرّف (PID)", 85);
         _processList.Columns.Add("استهلاك الرام", 115);
@@ -130,20 +153,25 @@ public sealed class RamPanel : UserControl
         _processList.Columns.Add("الملاحظة / سبب التصنيف", 360);
         _processList.SelectedIndexChanged += (_, _) => UpdateProcessActionButtons();
 
+        var procMenu = new ContextMenuStrip { RightToLeft = RightToLeft.Yes };
+        procMenu.Items.Add("تقليص ذاكرة العملية المحددة", null, (_, _) => TrimSelectedProcess());
+        procMenu.Items.Add("إغلاق العملية المحددة...", null, (_, _) => CloseSelectedProcess());
+        procMenu.Items.Add("إضافة / إزالة من قائمة الاستثناءات", null, (_, _) => ToggleWhitelistSelectedProcess());
+        procMenu.Items.Add(new ToolStripSeparator());
+        procMenu.Items.Add("تحديث قائمة العمليات", null, (_, _) => RefreshRamAndProcesses(announce: true));
+        _processList.ContextMenuStrip = procMenu;
+
+        var actionBar = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+        _btnTrimProcess = NvdaHelper.CreateAccessibleButton("تقليص ذاكرة العملية", "تقليل الرام المستهلك للعملية المختارة دون إغلاقها", (_, _) => TrimSelectedProcess(), 175);
+        _btnCloseProcess = NvdaHelper.CreateAccessibleButton("إغلاق العملية...", "إغلاق العملية المختارة (معطّل تلقائياً للمحمية)", (_, _) => CloseSelectedProcess(), 150);
+        _btnToggleWhitelist = NvdaHelper.CreateAccessibleButton("إضافة لقائمة الاستثناءات", "تبديل حالة استثناء العملية من تنظيف الرام", (_, _) => ToggleWhitelistSelectedProcess(), 200);
+        actionBar.Controls.AddRange([_btnTrimProcess, _btnCloseProcess, _btnToggleWhitelist]);
+
         procLayout.Controls.Add(filterBar, 0, 0);
         procLayout.Controls.Add(_processList, 0, 1);
+        procLayout.Controls.Add(actionBar, 0, 2);
         procGroup.Controls.Add(procLayout);
         layout.Controls.Add(procGroup, 0, 3);
-
-        // 4. أزرار التحكم بالعملية المحددة
-        var actionBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
-        _btnTrimProcess = NvdaHelper.CreateAccessibleButton("تقليص ذاكرة العملية المحددة", "تقليل الرام المستهلك للعملية المختارة دون إغلاقها", (_, _) => TrimSelectedProcess(), 210);
-        _btnCloseProcess = NvdaHelper.CreateAccessibleButton("إغلاق العملية المحددة", "إغلاق العملية المختارة (معطّل تلقائياً للعمليات المحمية)", (_, _) => CloseSelectedProcess(), 175);
-        _btnToggleWhitelist = NvdaHelper.CreateAccessibleButton("استثناء / إلغاء استثناء العملية", "إضافة العملية لقائمة الاستثناءات المحمية أو إزالتها منها", (_, _) => ToggleWhitelistSelectedProcess(), 215);
-        var btnAnnounce = NvdaHelper.CreateAccessibleButton("إعلان الرام لـ NVDA", "قراءة حالة الرام صوتياً عبر NVDA الآن", (_, _) => AnnounceRamNow(), 165);
-
-        actionBar.Controls.AddRange([_btnTrimProcess, _btnCloseProcess, _btnToggleWhitelist, btnAnnounce]);
-        layout.Controls.Add(actionBar, 0, 4);
 
         Controls.Add(layout);
         UpdateProcessActionButtons();
@@ -171,9 +199,11 @@ public sealed class RamPanel : UserControl
     private void RenderProcesses()
     {
         var query = _searchBox.Text.Trim();
+        bool hideProtected = _procFilterCombo.SelectedIndex == 1;
+
         var filtered = _allProcesses.Where(p =>
         {
-            if (!_showProtectedCheck.Checked && p.Safety == SafetyLevel.Protected)
+            if (hideProtected && p.Safety == SafetyLevel.Protected)
                 return false;
             if (!string.IsNullOrEmpty(query) &&
                 !p.ProcessName.Contains(query, StringComparison.OrdinalIgnoreCase) &&
@@ -224,24 +254,24 @@ public sealed class RamPanel : UserControl
     {
         var options = new RamCleanOptions
         {
-            TrimWorkingSets = _chkTrimWorkingSets.Checked,
-            PurgeLowPriorityStandbyList = _chkPurgeLowStandby.Checked,
-            PurgeFullStandbyList = _chkPurgeFullStandby.Checked,
-            FlushSystemFileCache = _chkFlushFileCache.Checked,
-            FlushModifiedPageList = _chkFlushModified.Checked
+            TrimWorkingSets = _cleanOptionsList.GetItemChecked(0),
+            PurgeLowPriorityStandbyList = _cleanOptionsList.GetItemChecked(1),
+            PurgeFullStandbyList = _cleanOptionsList.GetItemChecked(2),
+            FlushSystemFileCache = _cleanOptionsList.GetItemChecked(3),
+            FlushModifiedPageList = _cleanOptionsList.GetItemChecked(4)
         };
 
         if (!options.TrimWorkingSets && !options.PurgeLowPriorityStandbyList && !options.PurgeFullStandbyList &&
             !options.FlushSystemFileCache && !options.FlushModifiedPageList)
         {
-            _statusCallback("يرجى تحديد خيار واحد على الأقل لتنظيف الرام.", true);
+            _statusCallback("يرجى تحديد خيار واحد على الأقل من قائمة خيارات تنظيف الرام.", true);
             return;
         }
 
         if (options.PurgeFullStandbyList || options.FlushSystemFileCache || options.FlushModifiedPageList)
         {
             if (!SafetyConfirmDialog.Confirm(this, "تأكيد تنظيف الرام المتقدم",
-                "اخترت خيارات متقدمة لتفريغ الذاكرة المخزنة مؤقتاً (Standby / File Cache / Modified). هذا الإجراء آمن للنظام لكنه قد يسبب بطئاً لحظياً جداً أثناء إعادة تحميل بعض الملفات من القرص.\n\nهل تريد المتابعة؟",
+                "اخترت خيارات متقدمة لتفريغ الذاكرة المخزنة مؤقتاً (Standby / File Cache / Modified). هذا الإجراء آمن للنظام لكنه قد يسبب بطئاً لحظياً جداً أثناء إعادة تحميل بعض الملفات.\n\nهل تريد المتابعة؟",
                 "نعم، تنفيذ التنظيف المتقدم"))
                 return;
         }

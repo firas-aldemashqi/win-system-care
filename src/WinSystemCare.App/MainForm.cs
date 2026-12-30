@@ -32,6 +32,7 @@ public sealed class MainForm : Form
     private DateTime _lastAutoRamRunUtc = DateTime.MinValue;
     private bool _allowRealClose;
     private bool _bloatwareLoadedOnce;
+    private int _activeSectionIndex = -1;
 
     public MainForm(
         SettingsStore settingsStore,
@@ -94,7 +95,7 @@ public sealed class MainForm : Form
             IntegralHeight = false,
             ItemHeight = 36,
             AccessibleName = "قائمة أقسام أداة صيانة النظام",
-            AccessibleDescription = "استخدم الأسهم أو Alt+1 حتى Alt+5 للتنقل بين الأقسام"
+            AccessibleDescription = "تصفح الأقسام بالأسهم، واضغط Enter أو مسافة لفتح القسم المحدد، أو استخدم Alt+1 حتى Alt+5"
         };
         _navList.Items.AddRange(
         [
@@ -104,17 +105,31 @@ public sealed class MainForm : Form
             "4. تطبيقات وخدمات ويندوز (Alt+4)",
             "5. الإعدادات والمجدول (Alt+5)"
         ]);
-        _navList.SelectedIndexChanged += (_, _) =>
+        // لا ينتقل التطبيق عند التحرك بالأسهم داخل القائمة؛ ينتقل فقط عند Enter أو مسافة أو النقر بالفأرة
+        _navList.KeyDown += (_, e) =>
         {
-            if (_navList.SelectedIndex >= 0)
-                ShowSection(_navList.SelectedIndex, moveFocusToContent: false);
+            if ((e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) && _navList.SelectedIndex >= 0)
+            {
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                ShowSection(_navList.SelectedIndex, moveFocusToContent: true, announce: true);
+            }
+        };
+        _navList.MouseClick += (_, e) =>
+        {
+            int idx = _navList.IndexFromPoint(e.Location);
+            if (idx >= 0)
+            {
+                _navList.SelectedIndex = idx;
+                ShowSection(idx, moveFocusToContent: true, announce: true);
+            }
         };
 
         var shortcutsHint = new Label
         {
-            Text = "اختصارات NVDA:\nCtrl+Shift+R: حالة الرام\nCtrl+Shift+S: حالة الأقراص\nF5: تحديث القسم الحالي",
+            Text = "اختصارات NVDA:\nEnter / مسافة: فتح القسم\nF6: تبديل القائمة والمحتوى\nCtrl+Shift+R: حالة الرام\nCtrl+Shift+S: حالة الأقراص",
             Dock = DockStyle.Bottom,
-            Height = 82,
+            Height = 96,
             AccessibleName = "اختصارات لوحة المفاتيح"
         };
 
@@ -136,7 +151,7 @@ public sealed class MainForm : Form
             RightToLeft = RightToLeft.Yes,
             AccessibleName = "شريط الحالة"
         };
-        _statusLabel = new ToolStripStatusLabel("جاهز — جميع عمليات النظام وNVDA محمية تلقائياً.")
+        _statusLabel = new ToolStripStatusLabel("جاهز — استخدم الأسهم لتصفح الأقسام واضغط Enter أو مسافة لفتح القسم.")
         {
             Spring = true,
             TextAlign = ContentAlignment.MiddleRight
@@ -171,7 +186,7 @@ public sealed class MainForm : Form
         _silentRefreshTimer = new System.Windows.Forms.Timer { Interval = 5000 };
         _silentRefreshTimer.Tick += (_, _) =>
         {
-            if (Visible && _navList.SelectedIndex == 2)
+            if (Visible && _activeSectionIndex == 2)
                 _ramPanel.RefreshRamStatusSilently();
         };
         _silentRefreshTimer.Start();
@@ -184,7 +199,8 @@ public sealed class MainForm : Form
         Load += async (_, _) =>
         {
             _navList.SelectedIndex = 0;
-            await _dashboardPanel.RefreshSummaryAsync(announce: false);
+            ShowSection(0, moveFocusToContent: false, announce: false);
+            _navList.Focus();
             await _storagePanel.RefreshDrivesAsync();
 
             if (startMinimized)
@@ -222,6 +238,21 @@ public sealed class MainForm : Form
         if (keyData == (Keys.Alt | Keys.D4)) { SwitchSection(3); return true; }
         if (keyData == (Keys.Alt | Keys.D5)) { SwitchSection(4); return true; }
 
+        if (keyData == Keys.F6)
+        {
+            if (_navList.Focused && _activeSectionIndex >= 0)
+            {
+                var active = _sections[_activeSectionIndex];
+                active.Focus();
+                active.SelectNextControl(active, forward: true, tabStopOnly: true, nested: true, wrap: true);
+            }
+            else
+            {
+                _navList.Focus();
+            }
+            return true;
+        }
+
         if (keyData == (Keys.Control | Keys.Shift | Keys.R))
         {
             var voiceSummary = _dashboardPanel.BuildRamVoiceSummary();
@@ -247,15 +278,15 @@ public sealed class MainForm : Form
     private void SwitchSection(int index)
     {
         if (index < 0 || index >= _sections.Length) return;
-        if (_navList.SelectedIndex != index)
-            _navList.SelectedIndex = index;
-        ShowSection(index, moveFocusToContent: true);
+        _navList.SelectedIndex = index;
+        ShowSection(index, moveFocusToContent: true, announce: true);
     }
 
-    private async void ShowSection(int index, bool moveFocusToContent)
+    private async void ShowSection(int index, bool moveFocusToContent, bool announce)
     {
         if (index < 0 || index >= _sections.Length) return;
 
+        _activeSectionIndex = index;
         var target = _sections[index];
         _contentHost.SuspendLayout();
         _contentHost.Controls.Clear();
@@ -268,7 +299,10 @@ public sealed class MainForm : Form
             target.SelectNextControl(target, forward: true, tabStopOnly: true, nested: true, wrap: true);
         }
 
-        NvdaHelper.Announce(this, $"القسم النشط: {target.AccessibleName}");
+        if (announce)
+        {
+            NvdaHelper.Announce(this, $"تم فتح قسم: {target.AccessibleName}");
+        }
 
         if (index == 0)
         {
@@ -285,14 +319,13 @@ public sealed class MainForm : Form
         }
         else if (index == 4)
         {
-            _settingsPanel.RefreshRulesList();
-            _settingsPanel.RefreshLogList();
+            _settingsPanel.RefreshAllViews();
         }
     }
 
     private async Task RefreshActiveSectionAsync()
     {
-        switch (_navList.SelectedIndex)
+        switch (_activeSectionIndex)
         {
             case 0:
                 await _dashboardPanel.RefreshSummaryAsync(announce: true);
@@ -309,9 +342,8 @@ public sealed class MainForm : Form
                 SetStatusAndAnnounce("تم تحديث قوائم التطبيقات والخدمات.", false);
                 break;
             case 4:
-                _settingsPanel.RefreshRulesList();
-                _settingsPanel.RefreshLogList();
-                SetStatusAndAnnounce("تم تحديث المجدول وسجل التنفيذ.", false);
+                _settingsPanel.RefreshAllViews();
+                SetStatusAndAnnounce("تم تحديث الإعدادات والمجدول وسجل التنفيذ.", false);
                 break;
         }
     }
