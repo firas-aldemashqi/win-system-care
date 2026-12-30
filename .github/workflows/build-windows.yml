@@ -77,20 +77,11 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
-          $notes = @"
-          ### أداة صيانة النظام ($tag)
-
-          - واجهة Windows Forms عربية أصلية (RTL) بنمط إعدادات ويندوز، متوافقة بالكامل مع قارئ الشاشة **NVDA**.
-          - قسم **حول** الجديد مع التحقق اليدوي والتلقائي عند الدخول والتنزيل والتثبيت المباشر من داخل الأداة (بدون متصفح) مع التحقق الأمني **SHA-256**.
-          - الأقسام السبعة: لوحة المعلومات، تنظيم وتحسين التخزين (مع محلل حجم المجلدات وWindows.old)، إدارة وتحسين الرام (مع الاختصار العالمي Ctrl+Alt+M)، البرامج والخدمات وبدء التشغيل، صيانة النظام وصحة الجهاز، الإعدادات والمجدول التلقائي، وحول.
-
-          #### الملفات المرفقة:
-          - **WinSystemCare.exe** (النسخة الكاملة المستقلة — موصى بها): تعمل مباشرة على Windows 10/11 (64-bit) دون الحاجة لتثبيت .NET مسبقاً.
-          - **WinSystemCare-Light.exe** (النسخة الخفيفة): حجم صغير جداً، تتطلب وجود .NET 8 Desktop Runtime.
-          - **SHA256SUMS.txt**: بصمات التحقق الأمني المستخدمة تلقائياً من داخل الأداة.
-          "@
-
-          $notes | Set-Content -Path release-notes.md -Encoding UTF8
+          if (Test-Path "RELEASE_NOTES.md") {
+            Copy-Item "RELEASE_NOTES.md" "release-notes.md"
+          } else {
+            "### أداة صيانة النظام ($tag)" | Set-Content -Path release-notes.md -Encoding UTF8
+          }
           gh release create $tag `
             release-assets/WinSystemCare.exe `
             release-assets/WinSystemCare-Light.exe `
