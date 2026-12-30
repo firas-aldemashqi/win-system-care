@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using WinSystemCare.Core.Models;
 using WinSystemCare.Core.Native;
 
@@ -78,15 +79,23 @@ public sealed class HardwareHealthService
             };
         }
 
+        // 1. قراءة النسبة الحالية وحالة الشحن من Win32_Battery + احتياطي root\wmi
+        int charge = 0;
+        int status = 0;
+        bool hasBattery = false;
+        long wmiDesign = 0;
+        long wmiFull = 0;
+        int wmiCycles = 0;
+
         const string script = """
             $bat = Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1
             if (-not $bat) {
                 [PSCustomObject]@{ HasBattery = $false } | ConvertTo-Json -Compress
                 exit 0
             }
-            $static = Get-CimInstance -Namespace root\wmi -ClassName BatteryStaticData -ErrorAction SilentlyContinue | Select-Object -First 1
-            $full = Get-CimInstance -Namespace root\wmi -ClassName BatteryFullChargedCapacity -ErrorAction SilentlyContinue | Select-Object -First 1
-            $cycles = Get-CimInstance -Namespace root\wmi -ClassName BatteryCycleCount -ErrorAction SilentlyContinue | Select-Object -First 1
+            $static = Get-CimInstance -Namespace root\wmi -ClassName BatteryStaticData -ErrorAction SilentlyContinue | Where-Object { $_.DesignedCapacity -gt 0 } | Select-Object -First 1
+            $full = Get-CimInstance -Namespace root\wmi -ClassName BatteryFullChargedCapacity -ErrorAction SilentlyContinue | Where-Object { $_.FullChargedCapacity -gt 0 } | Select-Object -First 1
+            $cycles = Get-CimInstance -Namespace root\wmi -ClassName BatteryCycleCount -ErrorAction SilentlyContinue | Where-Object { $_.CycleCount -gt 0 } | Select-Object -First 1
 
             [PSCustomObject]@{
                 HasBattery = $true
@@ -99,63 +108,167 @@ public sealed class HardwareHealthService
             """;
 
         var res = await ProcessRunner.RunPowerShellAsync(script, cancellationToken, timeoutMs: 25_000);
-        if (!res.Success || string.IsNullOrWhiteSpace(res.StandardOutput))
+        if (res.Success && !string.IsNullOrWhiteSpace(res.StandardOutput))
         {
-            return new BatteryHealthReport { HasBattery = false, SummaryAr = "تعذرت قراءة بيانات البطارية أو أن الجهاز مكتبي بدون بطارية." };
+            try
+            {
+                using var doc = JsonDocument.Parse(res.StandardOutput.Trim());
+                var root = doc.RootElement;
+                hasBattery = root.TryGetProperty("HasBattery", out var hb) && hb.GetBoolean();
+                if (hasBattery)
+                {
+                    charge = root.TryGetProperty("ChargePercent", out var cp) && cp.TryGetInt32(out var cpv) ? cpv : 0;
+                    status = root.TryGetProperty("BatteryStatus", out var bs) && bs.TryGetInt32(out var bsv) ? bsv : 0;
+                    wmiDesign = root.TryGetProperty("DesignCapacity", out var dc) && dc.TryGetInt64(out var dcv) ? dcv : 0;
+                    wmiFull = root.TryGetProperty("FullChargeCapacity", out var fc) && fc.TryGetInt64(out var fcv) ? fcv : 0;
+                    wmiCycles = root.TryGetProperty("CycleCount", out var cc) && cc.TryGetInt32(out var ccv) ? ccv : 0;
+                }
+            }
+            catch { }
         }
+
+        // 2. قراءة البيانات الدقيقة من تقرير بطارية ويندوز الرسمي بصيغة XML (يعمل بكفاءة عالية على Dell Precision وغيرها)
+        string? manufacturer = null;
+        string? chemistry = null;
+        long xmlDesign = 0;
+        long xmlFull = 0;
+        int xmlCycles = 0;
+
+        var tempXmlPath = Path.Combine(Path.GetTempPath(), $"wsc_battery_{Guid.NewGuid():N}.xml");
+        try
+        {
+            var repRes = await ProcessRunner.RunAsync("powercfg.exe", $"/batteryreport /xml /output \"{tempXmlPath}\"", cancellationToken, timeoutMs: 25_000);
+            if (repRes.Success && File.Exists(tempXmlPath))
+            {
+                var xmlContent = await File.ReadAllTextAsync(tempXmlPath, cancellationToken);
+                var parsed = ParseBatteryReportXml(xmlContent);
+                if (parsed.FoundBattery)
+                {
+                    hasBattery = true;
+                    xmlDesign = parsed.DesignCapacityMwh;
+                    xmlFull = parsed.FullChargeCapacityMwh;
+                    xmlCycles = parsed.CycleCount;
+                    manufacturer = parsed.Manufacturer;
+                    chemistry = parsed.Chemistry;
+                }
+            }
+        }
+        catch { }
+        finally
+        {
+            try { if (File.Exists(tempXmlPath)) File.Delete(tempXmlPath); } catch { }
+        }
+
+        if (!hasBattery)
+        {
+            return new BatteryHealthReport
+            {
+                HasBattery = false,
+                SummaryAr = "لا توجد بطارية متصلة (جهاز كمبيوتر مكتبي أو البطارية غير مركّبة)."
+            };
+        }
+
+        long design = xmlDesign > 0 ? xmlDesign : wmiDesign;
+        long full = xmlFull > 0 ? xmlFull : wmiFull;
+        int cycles = xmlCycles > 0 ? xmlCycles : wmiCycles;
+
+        var powerStatusAr = TranslateBatteryStatusAr(status);
+        var report = new BatteryHealthReport
+        {
+            HasBattery = true,
+            ChargePercent = charge,
+            PowerStatusAr = powerStatusAr,
+            DesignCapacityMwh = design,
+            FullChargeCapacityMwh = full,
+            CycleCount = cycles
+        };
+
+        var lines = new List<string>
+        {
+            $"الشحن الحالي: {charge}% ({powerStatusAr})"
+        };
+
+        if (!string.IsNullOrWhiteSpace(manufacturer) || !string.IsNullOrWhiteSpace(chemistry))
+        {
+            var infoParts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(manufacturer)) infoParts.Add($"الشركة المصنّعة: {manufacturer}");
+            if (!string.IsNullOrWhiteSpace(chemistry)) infoParts.Add($"النوع: {chemistry}");
+            lines.Add(string.Join(" | ", infoParts));
+        }
+
+        if (design > 0 && full > 0)
+        {
+            lines.Add($"السعة الأصلية: {design:N0} mWh | السعة الفعلية الحالية: {full:N0} mWh");
+            lines.Add($"صحة البطارية: {report.HealthPercent:0.0}% (نسبة التآكل: {report.WearPercent:0.0}%)");
+        }
+        else
+        {
+            lines.Add("السعة التصميمية غير متاحة من تعريف البطارية.");
+        }
+
+        lines.Add(cycles > 0 ? $"عدد دورات الشحن: {cycles}" : "عدد دورات الشحن: غير مسجّل من متحكم البطارية.");
+
+        return new BatteryHealthReport
+        {
+            HasBattery = true,
+            ChargePercent = charge,
+            PowerStatusAr = powerStatusAr,
+            DesignCapacityMwh = design,
+            FullChargeCapacityMwh = full,
+            CycleCount = cycles,
+            SummaryAr = string.Join(Environment.NewLine, lines)
+        };
+    }
+
+    public static (bool FoundBattery, long DesignCapacityMwh, long FullChargeCapacityMwh, int CycleCount, string? Manufacturer, string? Chemistry) ParseBatteryReportXml(string xmlContent)
+    {
+        if (string.IsNullOrWhiteSpace(xmlContent))
+            return (false, 0, 0, 0, null, null);
 
         try
         {
-            using var doc = JsonDocument.Parse(res.StandardOutput.Trim());
-            var root = doc.RootElement;
-            bool hasBattery = root.TryGetProperty("HasBattery", out var hb) && hb.GetBoolean();
-            if (!hasBattery)
+            var doc = XDocument.Parse(xmlContent);
+            var batteries = doc.Descendants()
+                .Where(e => e.Name.LocalName.Equals("Battery", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            if (batteries.Count == 0)
+                return (false, 0, 0, 0, null, null);
+
+            long totalDesign = 0;
+            long totalFull = 0;
+            int maxCycles = 0;
+            string? manufacturer = null;
+            string? chemistry = null;
+
+            foreach (var b in batteries)
             {
-                return new BatteryHealthReport
-                {
-                    HasBattery = false,
-                    SummaryAr = "لا توجد بطارية متصلة (جهاز كمبيوتر مكتبي أو البطارية غير مركّبة)."
-                };
+                long d = ParseLongElement(b, "DesignCapacity");
+                long f = ParseLongElement(b, "FullChargeCapacity");
+                int c = (int)ParseLongElement(b, "CycleCount");
+
+                if (d > 0) totalDesign += d;
+                if (f > 0) totalFull += f;
+                if (c > maxCycles) maxCycles = c;
+
+                if (string.IsNullOrWhiteSpace(manufacturer))
+                    manufacturer = b.Elements().FirstOrDefault(x => x.Name.LocalName.Equals("Manufacturer", StringComparison.OrdinalIgnoreCase))?.Value.Trim();
+                if (string.IsNullOrWhiteSpace(chemistry))
+                    chemistry = b.Elements().FirstOrDefault(x => x.Name.LocalName.Equals("Chemistry", StringComparison.OrdinalIgnoreCase))?.Value.Trim();
             }
 
-            int charge = root.TryGetProperty("ChargePercent", out var cp) && cp.TryGetInt32(out var cpv) ? cpv : 0;
-            int status = root.TryGetProperty("BatteryStatus", out var bs) && bs.TryGetInt32(out var bsv) ? bsv : 0;
-            long design = root.TryGetProperty("DesignCapacity", out var dc) && dc.TryGetInt64(out var dcv) ? dcv : 0;
-            long full = root.TryGetProperty("FullChargeCapacity", out var fc) && fc.TryGetInt64(out var fcv) ? fcv : 0;
-            int cycles = root.TryGetProperty("CycleCount", out var cc) && cc.TryGetInt32(out var ccv) ? ccv : 0;
-
-            var powerStatusAr = status == 2 ? "متصل بالشاحن / قيد الشحن" : "يعمل على البطارية";
-            var report = new BatteryHealthReport
-            {
-                HasBattery = true,
-                ChargePercent = charge,
-                PowerStatusAr = powerStatusAr,
-                DesignCapacityMwh = design,
-                FullChargeCapacityMwh = full,
-                CycleCount = cycles
-            };
-
-            var capLine = design > 0 && full > 0
-                ? $"السعة الأصلية: {design:N0} mWh | السعة الفعلية الحالية: {full:N0} mWh | صحة البطارية: {report.HealthPercent:0.0}% (نسبة التآكل: {report.WearPercent:0.0}%)"
-                : "السعة التصميمية غير متاحة من تعريف البطارية.";
-
-            var cycleLine = cycles > 0 ? $"عدد دورات الشحن: {cycles}" : "عدد دورات الشحن غير متاح من العتاد.";
-
-            return new BatteryHealthReport
-            {
-                HasBattery = true,
-                ChargePercent = charge,
-                PowerStatusAr = powerStatusAr,
-                DesignCapacityMwh = design,
-                FullChargeCapacityMwh = full,
-                CycleCount = cycles,
-                SummaryAr = $"الشحن الحالي: {charge}% ({powerStatusAr}){Environment.NewLine}{capLine}{Environment.NewLine}{cycleLine}"
-            };
+            return (true, totalDesign, totalFull, maxCycles, manufacturer, chemistry);
         }
         catch
         {
-            return new BatteryHealthReport { HasBattery = false, SummaryAr = "تعذر تحليل تقرير البطارية." };
+            return (false, 0, 0, 0, null, null);
         }
+    }
+
+    private static long ParseLongElement(XElement parent, string localName)
+    {
+        var raw = parent.Elements().FirstOrDefault(x => x.Name.LocalName.Equals(localName, StringComparison.OrdinalIgnoreCase))?.Value.Trim();
+        return long.TryParse(raw, out var val) ? val : 0;
     }
 
     public async Task<List<PowerPlanItem>> GetPowerPlansAsync(CancellationToken cancellationToken = default)
@@ -163,8 +276,68 @@ public sealed class HardwareHealthService
         if (!OperatingSystem.IsWindows())
             return [];
 
-        var res = await ProcessRunner.RunAsync("powercfg.exe", "/list", cancellationToken, timeoutMs: 20_000);
-        return res.Success ? ParsePowerPlansOutput(res.StandardOutput) : [];
+        // 1. المصدر الرسمي الموثوق والمقاوم لمشاكل الترميز العربي: Win32_PowerPlan عبر CIM
+        const string cimScript = """
+            Get-CimInstance -Namespace root\cimv2\power -ClassName Win32_PowerPlan -ErrorAction SilentlyContinue |
+            Select-Object InstanceID, ElementName, IsActive |
+            ConvertTo-Json -Compress
+            """;
+
+        var cimRes = await ProcessRunner.RunPowerShellAsync(cimScript, cancellationToken, timeoutMs: 25_000);
+        if (cimRes.Success && !string.IsNullOrWhiteSpace(cimRes.StandardOutput))
+        {
+            var fromCim = ParsePowerPlansCimJson(cimRes.StandardOutput);
+            if (fromCim.Count > 0)
+                return fromCim;
+        }
+
+        // 2. بديل احتياطي عبر PowerShell + powercfg /list مع ضمان ترميز UTF-8
+        var psRes = await ProcessRunner.RunPowerShellAsync("powercfg.exe /list", cancellationToken, timeoutMs: 20_000);
+        if (psRes.Success && !string.IsNullOrWhiteSpace(psRes.StandardOutput))
+        {
+            var fromPs = ParsePowerPlansOutput(psRes.StandardOutput);
+            if (fromPs.Count > 0)
+                return fromPs;
+        }
+
+        var directRes = await ProcessRunner.RunAsync("powercfg.exe", "/list", cancellationToken, timeoutMs: 20_000);
+        return directRes.Success ? ParsePowerPlansOutput(directRes.StandardOutput) : [];
+    }
+
+    public static List<PowerPlanItem> ParsePowerPlansCimJson(string jsonOutput)
+    {
+        var list = new List<PowerPlanItem>();
+        if (string.IsNullOrWhiteSpace(jsonOutput))
+            return list;
+
+        var json = jsonOutput.Trim();
+        if (!json.StartsWith('[')) json = $"[{json}]";
+
+        var guidRegex = new Regex(@"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            foreach (var el in doc.RootElement.EnumerateArray())
+            {
+                var instId = el.TryGetProperty("InstanceID", out var idProp) ? idProp.GetString() ?? string.Empty : string.Empty;
+                var name = el.TryGetProperty("ElementName", out var nameProp) ? nameProp.GetString()?.Trim() ?? string.Empty : string.Empty;
+                bool isActive = el.TryGetProperty("IsActive", out var actProp) && actProp.ValueKind == JsonValueKind.True;
+
+                var match = guidRegex.Match(instId);
+                if (!match.Success)
+                    continue;
+
+                list.Add(new PowerPlanItem
+                {
+                    Guid = match.Value,
+                    Name = string.IsNullOrWhiteSpace(name) ? match.Value : name,
+                    IsActive = isActive
+                });
+            }
+        }
+        catch { }
+
+        return list;
     }
 
     public static List<PowerPlanItem> ParsePowerPlansOutput(string output)
@@ -172,17 +345,24 @@ public sealed class HardwareHealthService
         var list = new List<PowerPlanItem>();
         if (string.IsNullOrWhiteSpace(output)) return list;
 
-        var regex = new Regex(@"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s+\(([^)]+)\)(\s*\*)?");
+        var guidRegex = new Regex(@"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})");
+        var parenRegex = new Regex(@"\(([^)]+)\)");
+
         foreach (var line in output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
         {
-            var match = regex.Match(line);
-            if (!match.Success) continue;
+            var gMatch = guidRegex.Match(line);
+            if (!gMatch.Success) continue;
+
+            var afterGuid = line[(gMatch.Index + gMatch.Length)..];
+            var pMatch = parenRegex.Match(afterGuid);
+            var name = pMatch.Success ? pMatch.Groups[1].Value.Trim() : gMatch.Value;
+            bool isActive = line.Contains('*');
 
             list.Add(new PowerPlanItem
             {
-                Guid = match.Groups[1].Value,
-                Name = match.Groups[2].Value.Trim(),
-                IsActive = !string.IsNullOrWhiteSpace(match.Groups[3].Value)
+                Guid = gMatch.Value,
+                Name = string.IsNullOrWhiteSpace(name) ? gMatch.Value : name,
+                IsActive = isActive
             });
         }
 
@@ -303,6 +483,20 @@ public sealed class HardwareHealthService
             ? new OperationOutcome { Success = true, MessageAr = $"تم حذف نقطة الاستعادة رقم ({sequenceNumber}) بنجاح." }
             : new OperationOutcome { Success = false, MessageAr = $"تعذر حذف نقطة الاستعادة رقم ({sequenceNumber})." };
     }
+
+    private static string TranslateBatteryStatusAr(int status) => status switch
+    {
+        2 => "متصل بالشاحن (مكتمل أو ثابت)",
+        3 => "مشحون بالكامل",
+        4 => "البطارية منخفضة",
+        5 => "البطارية منخفضة جداً",
+        6 => "متصل بالشاحن — قيد الشحن",
+        7 => "متصل بالشاحن — قيد الشحن (مرتفع)",
+        8 => "متصل بالشاحن — قيد الشحن (منخفض)",
+        9 => "متصل بالشاحن — قيد الشحن (حرج)",
+        11 => "شحن جزئي",
+        _ => "يعمل على البطارية"
+    };
 
     private static string TranslateHealthAr(string status) => status.ToLowerInvariant() switch
     {

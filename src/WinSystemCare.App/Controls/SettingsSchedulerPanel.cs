@@ -5,7 +5,7 @@ using WinSystemCare.Core.Services;
 
 namespace WinSystemCare.App.Controls;
 
-public sealed class SettingsSchedulerPanel : UserControl
+public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
 {
     private readonly AppSettings _settings;
     private readonly SettingsStore _settingsStore;
@@ -14,6 +14,7 @@ public sealed class SettingsSchedulerPanel : UserControl
     private readonly Action<string, bool> _statusCallback;
     private readonly Action<AppSettings>? _onSettingsReplaced;
     private readonly Action<bool>? _onGlobalHotkeyChanged;
+    private readonly SettingsHubPanel _hub;
 
     // المجدول التلقائي
     private readonly Label _rulesSummaryLabel;
@@ -23,7 +24,7 @@ public sealed class SettingsSchedulerPanel : UserControl
     private readonly Button _btnRunRule;
     private readonly Button _btnDeleteRule;
 
-    // الإعدادات العامة والرام التلقائي (مجمّعة بنمط ويندوز الرسمي)
+    // الإعدادات العامة والرام التلقائي
     private readonly CheckedListBox _generalOptionsList;
     private readonly NumericUpDown _numAutoRamThreshold;
     private readonly NumericUpDown _numAutoRamCooldown;
@@ -31,6 +32,11 @@ public sealed class SettingsSchedulerPanel : UserControl
     // سجل التنفيذ
     private readonly Label _logSummaryLabel;
     private readonly ListView _logList;
+
+    public bool CanGoBack => _hub.CanGoBack;
+    public bool TryGoBack() => _hub.TryGoBack();
+    public void ResetToHub() => _hub.ResetToHub();
+    public void FocusPrimaryControl() => _hub.FocusPrimaryControl();
 
     public SettingsSchedulerPanel(
         AppSettings settings,
@@ -53,50 +59,42 @@ public sealed class SettingsSchedulerPanel : UserControl
         Dock = DockStyle.Fill;
         AccessibleName = "الإعدادات والمجدول التلقائي";
 
-        var root = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            Padding = new Padding(10),
-            RowCount = 2,
-            ColumnCount = 1
-        };
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        _hub = new SettingsHubPanel(
+            "الإعدادات والمجدول التلقائي",
+            "اختر قسماً فرعياً بالأسهم واضغط Enter أو مسافة لفتحه (Escape أو Alt+سهم يمين للرجوع).");
 
-        root.Controls.Add(NvdaHelper.CreateHeading("الإعدادات والمجدول التلقائي للمهام"), 0, 0);
+        var schedPanel = new Panel { Dock = DockStyle.Fill };
+        (_rulesSummaryLabel, _rulesList, _btnEditRule, _btnToggleRule, _btnRunRule, _btnDeleteRule) = BuildSchedulerTab(schedPanel);
 
-        var tabs = new TabControl
-        {
-            Dock = DockStyle.Fill,
-            RightToLeft = RightToLeft.Yes,
-            RightToLeftLayout = true,
-            AccessibleName = "تبويبات الإعدادات والمجدول"
-        };
+        var generalPanel = new Panel { Dock = DockStyle.Fill };
+        (_generalOptionsList, _numAutoRamThreshold, _numAutoRamCooldown) = BuildGeneralTab(generalPanel);
 
-        var schedTab = new TabPage("المجدول التلقائي") { Padding = new Padding(8) };
-        (_rulesSummaryLabel, _rulesList, _btnEditRule, _btnToggleRule, _btnRunRule, _btnDeleteRule) = BuildSchedulerTab(schedTab);
+        var logPanel = new Panel { Dock = DockStyle.Fill };
+        (_logSummaryLabel, _logList) = BuildLogTab(logPanel);
 
-        var generalTab = new TabPage("الإعدادات العامة والرام التلقائي") { Padding = new Padding(8) };
-        (_generalOptionsList, _numAutoRamThreshold, _numAutoRamCooldown) = BuildGeneralTab(generalTab);
+        _hub.AddSubPage(
+            "المجدول التلقائي للمهام",
+            "إنشاء وتعديل وجدولة مهام الصيانة لتعمل تلقائياً عبر Windows Task Scheduler حتى بعد إغلاق النافذة.",
+            schedPanel,
+            () => { RefreshRulesList(); return Task.CompletedTask; });
 
-        var logTab = new TabPage("سجل التنفيذ") { Padding = new Padding(8) };
-        (_logSummaryLabel, _logList) = BuildLogTab(logTab);
+        _hub.AddSubPage(
+            "الإعدادات العامة والرام التلقائي",
+            "تفضيلات علبة النظام، بدء التشغيل، الاختصار العالمي Ctrl+Alt+M، التنظيف التلقائي للرام، وتصدير/استيراد الإعدادات.",
+            generalPanel,
+            () => { LoadGeneralSettingsIntoControls(); return Task.CompletedTask; });
 
-        tabs.TabPages.AddRange([schedTab, generalTab, logTab]);
-        tabs.SelectedIndexChanged += (_, _) =>
-        {
-            if (tabs.SelectedIndex == 0) RefreshRulesList();
-            else if (tabs.SelectedIndex == 1) LoadGeneralSettingsIntoControls();
-            else if (tabs.SelectedIndex == 2) RefreshLogList();
-        };
+        _hub.AddSubPage(
+            "سجل التنفيذ",
+            "عرض سجل جميع عمليات الصيانة والتنظيف اليدوية والمجدولة وتفاصيل نتائجها.",
+            logPanel,
+            () => { RefreshLogList(); return Task.CompletedTask; });
 
-        root.Controls.Add(tabs, 0, 1);
-        Controls.Add(root);
-
+        Controls.Add(_hub);
         RefreshAllViews();
     }
 
-    private (Label, ListView, Button, Button, Button, Button) BuildSchedulerTab(TabPage tab)
+    private (Label, ListView, Button, Button, Button, Button) BuildSchedulerTab(Panel tab)
     {
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
@@ -158,7 +156,7 @@ public sealed class SettingsSchedulerPanel : UserControl
         return (summaryLabel, list, btnEdit, btnToggle, btnRun, btnDelete);
     }
 
-    private (CheckedListBox, NumericUpDown, NumericUpDown) BuildGeneralTab(TabPage tab)
+    private (CheckedListBox, NumericUpDown, NumericUpDown) BuildGeneralTab(Panel tab)
     {
         // تخطيط جدولي صريح وثابت (بدون AutoSize مع Dock.Fill) لضمان وضوح جميع الخيارات وعدم قصّها
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
@@ -272,7 +270,7 @@ public sealed class SettingsSchedulerPanel : UserControl
         return (optionsList, numThreshold, numCooldown);
     }
 
-    private (Label, ListView) BuildLogTab(TabPage tab)
+    private (Label, ListView) BuildLogTab(Panel tab)
     {
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));

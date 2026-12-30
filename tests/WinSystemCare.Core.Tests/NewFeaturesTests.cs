@@ -155,4 +155,54 @@ public sealed class NewFeaturesTests : IDisposable
         Assert.Equal(SafetyLevel.Caution, winOld.Safety);
         Assert.False(winOld.SelectedByDefault);
     }
+
+    [Fact]
+    public void BatteryReportXml_ParsesDellBatteryDesignFullCapacityAndCycles()
+    {
+        const string xml = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <BatteryReport xmlns="http://schemas.microsoft.com/battery/2012">
+              <Batteries>
+                <Battery>
+                  <Id>DELL 12345</Id>
+                  <Manufacturer>SMP</Manufacturer>
+                  <Chemistry>LION</Chemistry>
+                  <DesignCapacity>97003</DesignCapacity>
+                  <FullChargeCapacity>77602</FullChargeCapacity>
+                  <CycleCount>184</CycleCount>
+                </Battery>
+              </Batteries>
+            </BatteryReport>
+            """;
+
+        var parsed = HardwareHealthService.ParseBatteryReportXml(xml);
+
+        Assert.True(parsed.FoundBattery);
+        Assert.Equal(97003, parsed.DesignCapacityMwh);
+        Assert.Equal(77602, parsed.FullChargeCapacityMwh);
+        Assert.Equal(184, parsed.CycleCount);
+        Assert.Equal("SMP", parsed.Manufacturer);
+        Assert.Equal("LION", parsed.Chemistry);
+    }
+
+    [Fact]
+    public void PowerPlansCimJson_ParsesArabicAndEnglishPlansCleanly()
+    {
+        const string json = """
+            [
+              {"InstanceID":"Microsoft:PowerPlan\\{381b4222-f694-41f0-9685-ff5bb260df2e}","ElementName":"متوازن","IsActive":true},
+              {"InstanceID":"Microsoft:PowerPlan\\{8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c}","ElementName":"أداء عالٍ","IsActive":false},
+              {"InstanceID":"Microsoft:PowerPlan\\{a1841308-3541-4fab-bc81-f71556f20b4a}","ElementName":"Dell","IsActive":false}
+            ]
+            """;
+
+        var plans = HardwareHealthService.ParsePowerPlansCimJson(json);
+
+        Assert.Equal(3, plans.Count);
+        Assert.Equal("متوازن", plans[0].Name);
+        Assert.True(plans[0].IsActive);
+        Assert.Equal("381b4222-f694-41f0-9685-ff5bb260df2e", plans[0].Guid);
+        Assert.Equal("أداء عالٍ", plans[1].Name);
+        Assert.Equal("Dell", plans[2].Name);
+    }
 }

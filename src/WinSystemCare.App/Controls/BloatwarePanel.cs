@@ -6,7 +6,7 @@ using WinSystemCare.Core.Services;
 
 namespace WinSystemCare.App.Controls;
 
-public sealed class BloatwarePanel : UserControl
+public sealed class BloatwarePanel : UserControl, INavigableSection
 {
     private readonly BloatwareService _bloatwareService;
     private readonly Win32AppsService _win32AppsService;
@@ -15,6 +15,7 @@ public sealed class BloatwarePanel : UserControl
     private readonly SettingsStore _settingsStore;
     private readonly ExecutionLogger _logger;
     private readonly Action<string, bool> _statusCallback;
+    private readonly SettingsHubPanel _hub;
 
     // 1. تطبيقات المتجر وويندوز (AppX)
     private readonly TextBox _appSearchBox;
@@ -22,6 +23,7 @@ public sealed class BloatwarePanel : UserControl
     private readonly ListView _appsList;
     private readonly Button _btnRemoveApp;
     private List<WindowsAppItem> _apps = [];
+    private bool _appsLoadedOnce;
 
     // 2. البرامج التقليدية (Win32)
     private readonly TextBox _win32SearchBox;
@@ -48,6 +50,11 @@ public sealed class BloatwarePanel : UserControl
     private List<StartupEntryItem> _startupEntries = [];
     private bool _startupLoadedOnce;
 
+    public bool CanGoBack => _hub.CanGoBack;
+    public bool TryGoBack() => _hub.TryGoBack();
+    public void ResetToHub() => _hub.ResetToHub();
+    public void FocusPrimaryControl() => _hub.FocusPrimaryControl();
+
     public BloatwarePanel(
         BloatwareService bloatwareService,
         Win32AppsService win32AppsService,
@@ -69,63 +76,78 @@ public sealed class BloatwarePanel : UserControl
         Dock = DockStyle.Fill;
         AccessibleName = "البرامج والخدمات وبدء التشغيل";
 
-        var root = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            Padding = new Padding(10),
-            RowCount = 2,
-            ColumnCount = 1
-        };
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        _hub = new SettingsHubPanel(
+            "البرامج والخدمات وبدء التشغيل",
+            "اختر قسماً فرعياً بالأسهم واضغط Enter أو مسافة لفتحه (Escape أو Alt+سهم يمين للرجوع).");
 
-        root.Controls.Add(NvdaHelper.CreateHeading("البرامج والخدمات وبرامج بدء التشغيل — بحد أمان صارم"), 0, 0);
+        var appsPanel = new Panel { Dock = DockStyle.Fill };
+        (_appSearchBox, _appFilterCombo, _appsList, _btnRemoveApp) = BuildAppsTab(appsPanel);
 
-        var tabs = new TabControl
-        {
-            Dock = DockStyle.Fill,
-            RightToLeft = RightToLeft.Yes,
-            RightToLeftLayout = true,
-            AccessibleName = "تبويبات البرامج والخدمات وبدء التشغيل"
-        };
+        var win32Panel = new Panel { Dock = DockStyle.Fill };
+        (_win32SearchBox, _win32FilterCombo, _win32List, _btnUninstallWin32) = BuildWin32Tab(win32Panel);
 
-        var appsTab = new TabPage("تطبيقات ويندوز والمتجر") { Padding = new Padding(8) };
-        (_appSearchBox, _appFilterCombo, _appsList, _btnRemoveApp) = BuildAppsTab(appsTab);
+        var servicesPanel = new Panel { Dock = DockStyle.Fill };
+        (_serviceFilterCombo, _servicesList, _btnDisableService, _btnManualService, _btnRestoreService) = BuildServicesTab(servicesPanel);
 
-        var win32Tab = new TabPage("البرامج التقليدية") { Padding = new Padding(8) };
-        (_win32SearchBox, _win32FilterCombo, _win32List, _btnUninstallWin32) = BuildWin32Tab(win32Tab);
+        var startupPanel = new Panel { Dock = DockStyle.Fill };
+        (_startupFilterCombo, _startupList, _btnDisableStartup, _btnEnableStartup) = BuildStartupTab(startupPanel);
 
-        var servicesTab = new TabPage("خدمات ويندوز") { Padding = new Padding(8) };
-        (_serviceFilterCombo, _servicesList, _btnDisableService, _btnManualService, _btnRestoreService) = BuildServicesTab(servicesTab);
-
-        var startupTab = new TabPage("برامج بدء التشغيل") { Padding = new Padding(8) };
-        (_startupFilterCombo, _startupList, _btnDisableStartup, _btnEnableStartup) = BuildStartupTab(startupTab);
-
-        tabs.TabPages.AddRange([appsTab, win32Tab, servicesTab, startupTab]);
-        tabs.SelectedIndexChanged += async (_, _) =>
-        {
-            if (tabs.SelectedIndex == 1 && !_win32LoadedOnce)
+        _hub.AddSubPage(
+            "تطبيقات ويندوز والمتجر",
+            "عرض تطبيقات ويندوز المرفقة وتطبيقات متجر مايكروسوفت بأسمائها الفعلية وحذف غير المرغوب فيها بأمان.",
+            appsPanel,
+            async () =>
             {
-                _win32LoadedOnce = true;
-                await LoadWin32ProgramsAsync(announce: false);
-            }
-            else if (tabs.SelectedIndex == 2 && !_servicesLoadedOnce)
-            {
-                _servicesLoadedOnce = true;
-                await LoadServicesAsync(announce: false);
-            }
-            else if (tabs.SelectedIndex == 3 && !_startupLoadedOnce)
-            {
-                _startupLoadedOnce = true;
-                await LoadStartupEntriesAsync(announce: false);
-            }
-        };
+                if (!_appsLoadedOnce)
+                {
+                    _appsLoadedOnce = true;
+                    await LoadAppsAsync(announce: false);
+                }
+            });
 
-        root.Controls.Add(tabs, 0, 1);
-        Controls.Add(root);
+        _hub.AddSubPage(
+            "البرامج التقليدية",
+            "إدارة وإلغاء تثبيت البرامج التقليدية المثبتة على الجهاز مع حماية NVDA ومكتبات التشغيل.",
+            win32Panel,
+            async () =>
+            {
+                if (!_win32LoadedOnce)
+                {
+                    _win32LoadedOnce = true;
+                    await LoadWin32ProgramsAsync(announce: false);
+                }
+            });
+
+        _hub.AddSubPage(
+            "خدمات ويندوز",
+            "تعطيل أو تحويل الخدمات الاختيارية إلى يدوي مع حفظ نسخة احتياطية للاستعادة وحماية خدمات الصوت والنظام.",
+            servicesPanel,
+            async () =>
+            {
+                if (!_servicesLoadedOnce)
+                {
+                    _servicesLoadedOnce = true;
+                    await LoadServicesAsync(announce: false);
+                }
+            });
+
+        _hub.AddSubPage(
+            "برامج بدء التشغيل",
+            "التحكم في البرامج التي تقلع تلقائياً مع ويندوز لتسريع الإقلاع وتوفير الرام مع حماية NVDA والأمان.",
+            startupPanel,
+            async () =>
+            {
+                if (!_startupLoadedOnce)
+                {
+                    _startupLoadedOnce = true;
+                    await LoadStartupEntriesAsync(announce: false);
+                }
+            });
+
+        Controls.Add(_hub);
     }
 
-    private (TextBox, ComboBox, ListView, Button) BuildAppsTab(TabPage tab)
+    private (TextBox, ComboBox, ListView, Button) BuildAppsTab(Panel tab)
     {
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
@@ -181,7 +203,7 @@ public sealed class BloatwarePanel : UserControl
         return (searchBox, filterCombo, list, btnRemove);
     }
 
-    private (TextBox, ComboBox, ListView, Button) BuildWin32Tab(TabPage tab)
+    private (TextBox, ComboBox, ListView, Button) BuildWin32Tab(Panel tab)
     {
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
@@ -239,7 +261,7 @@ public sealed class BloatwarePanel : UserControl
         return (searchBox, filterCombo, list, btnUninstall);
     }
 
-    private (ComboBox, ListView, Button, Button, Button) BuildServicesTab(TabPage tab)
+    private (ComboBox, ListView, Button, Button, Button) BuildServicesTab(Panel tab)
     {
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
@@ -294,7 +316,7 @@ public sealed class BloatwarePanel : UserControl
         return (filterCombo, list, btnDisable, btnManual, btnRestore);
     }
 
-    private (ComboBox, ListView, Button, Button) BuildStartupTab(TabPage tab)
+    private (ComboBox, ListView, Button, Button) BuildStartupTab(Panel tab)
     {
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));

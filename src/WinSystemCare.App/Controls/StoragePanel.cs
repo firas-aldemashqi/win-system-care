@@ -6,43 +6,49 @@ using WinSystemCare.Core.Services;
 
 namespace WinSystemCare.App.Controls;
 
-public sealed class StoragePanel : UserControl
+public sealed class StoragePanel : UserControl, INavigableSection
 {
     private readonly StorageService _storageService;
     private readonly AppSettings _settings;
     private readonly SettingsStore _settingsStore;
     private readonly ExecutionLogger _logger;
     private readonly Action<string, bool> _statusCallback;
+    private readonly SettingsHubPanel _hub;
 
     private List<StorageCategoryItem> _categories;
     private readonly ListView _categoriesList;
     private readonly Label _scanTotalLabel;
 
-    // تبويب محلل حجم المجلدات
+    // صفحة محلل حجم المجلدات
     private readonly TextBox _analyzerFolderBox;
     private readonly Label _analyzerSummaryLabel;
     private readonly ListView _analyzerList;
     private readonly Button _btnCancelAnalyzer;
     private CancellationTokenSource? _analyzerCts;
 
-    // تبويب الملفات الكبيرة
+    // صفحة الملفات الكبيرة
     private readonly TextBox _largeFolderBox;
     private readonly NumericUpDown _largeMinMbNum;
     private readonly ListView _largeFilesList;
 
-    // تبويب الملفات المكررة
+    // صفحة الملفات المكررة
     private readonly TextBox _dupFolderBox;
     private readonly NumericUpDown _dupMinKbNum;
     private readonly ListView _dupFilesList;
 
-    // تبويب المجلدات الفارغة
+    // صفحة المجلدات الفارغة
     private readonly TextBox _emptyFolderBox;
     private readonly ListView _emptyFoldersList;
 
-    // تبويب الأقراص والاستثناءات
+    // صفحة الأقراص والاستثناءات
     private readonly ListView _drivesList;
     private readonly ListBox _excludedFoldersList;
     private List<DriveSummaryItem> _drives = [];
+
+    public bool CanGoBack => _hub.CanGoBack;
+    public bool TryGoBack() => _hub.TryGoBack();
+    public void ResetToHub() => _hub.ResetToHub();
+    public void FocusPrimaryControl() => _hub.FocusPrimaryControl();
 
     public StoragePanel(
         StorageService storageService,
@@ -63,59 +69,65 @@ public sealed class StoragePanel : UserControl
 
         _categories = _storageService.BuildDefaultCategories();
 
-        var root = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            Padding = new Padding(10),
-            RowCount = 2,
-            ColumnCount = 1
-        };
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        _hub = new SettingsHubPanel(
+            "تنظيم وتحسين التخزين",
+            "اختر أداة تخزين بالأسهم واضغط Enter أو مسافة لفتحها (Escape أو Alt+سهم يمين للرجوع).");
 
-        root.Controls.Add(NvdaHelper.CreateHeading("تنظيم وتحسين التخزين — تحكم كامل وفحص قبل التنظيف"), 0, 0);
+        var cleanPanel = new Panel { Dock = DockStyle.Fill };
+        (_categoriesList, _scanTotalLabel) = BuildCleanTab(cleanPanel);
 
-        var tabs = new TabControl
-        {
-            Dock = DockStyle.Fill,
-            RightToLeft = RightToLeft.Yes,
-            RightToLeftLayout = true,
-            AccessibleName = "تبويبات أدوات التخزين"
-        };
+        var analyzerPanel = new Panel { Dock = DockStyle.Fill };
+        (_analyzerFolderBox, _analyzerSummaryLabel, _analyzerList, _btnCancelAnalyzer) = BuildFolderAnalyzerTab(analyzerPanel);
 
-        // 1. تبويب التنظيف المتقدم
-        var cleanTab = new TabPage("تنظيف التخزين") { Padding = new Padding(8) };
-        (_categoriesList, _scanTotalLabel) = BuildCleanTab(cleanTab);
+        var largePanel = new Panel { Dock = DockStyle.Fill };
+        (_largeFolderBox, _largeMinMbNum, _largeFilesList) = BuildLargeFilesTab(largePanel);
 
-        // 2. تبويب محلل حجم المجلدات (جديد)
-        var analyzerTab = new TabPage("محلل حجم المجلدات") { Padding = new Padding(8) };
-        (_analyzerFolderBox, _analyzerSummaryLabel, _analyzerList, _btnCancelAnalyzer) = BuildFolderAnalyzerTab(analyzerTab);
+        var dupPanel = new Panel { Dock = DockStyle.Fill };
+        (_dupFolderBox, _dupMinKbNum, _dupFilesList) = BuildDuplicateFilesTab(dupPanel);
 
-        // 3. تبويب الملفات الكبيرة
-        var largeTab = new TabPage("الملفات الكبيرة") { Padding = new Padding(8) };
-        (_largeFolderBox, _largeMinMbNum, _largeFilesList) = BuildLargeFilesTab(largeTab);
+        var emptyPanel = new Panel { Dock = DockStyle.Fill };
+        (_emptyFolderBox, _emptyFoldersList) = BuildEmptyFoldersTab(emptyPanel);
 
-        // 4. تبويب الملفات المكررة
-        var dupTab = new TabPage("الملفات المكررة") { Padding = new Padding(8) };
-        (_dupFolderBox, _dupMinKbNum, _dupFilesList) = BuildDuplicateFilesTab(dupTab);
+        var drivesPanel = new Panel { Dock = DockStyle.Fill };
+        (_drivesList, _excludedFoldersList) = BuildDrivesAndExclusionsTab(drivesPanel);
 
-        // 5. تبويب المجلدات الفارغة
-        var emptyTab = new TabPage("المجلدات الفارغة") { Padding = new Padding(8) };
-        (_emptyFolderBox, _emptyFoldersList) = BuildEmptyFoldersTab(emptyTab);
+        _hub.AddSubPage(
+            "تنظيف التخزين",
+            "فحص وحذف الملفات المؤقتة، كاش المتصفحات، تحديثات ويندوز، WinSxS، ومجلد Windows.old بتحكم كامل.",
+            cleanPanel);
 
-        // 6. تبويب الأقراص والاستثناءات
-        var drivesTab = new TabPage("الأقراص والاستثناءات") { Padding = new Padding(8) };
-        (_drivesList, _excludedFoldersList) = BuildDrivesAndExclusionsTab(drivesTab);
+        _hub.AddSubPage(
+            "محلل حجم المجلدات",
+            "حساب أحجام المجلدات الفرعية وترتيبها من الأكبر للأصغر مع الدخول للمجلدات بـ Enter لمعرفة أين تذهب المساحة.",
+            analyzerPanel);
 
-        tabs.TabPages.AddRange([cleanTab, analyzerTab, largeTab, dupTab, emptyTab, drivesTab]);
-        root.Controls.Add(tabs, 0, 1);
-        Controls.Add(root);
+        _hub.AddSubPage(
+            "الباحث عن الملفات الكبيرة",
+            "العثور على أكبر الملفات داخل أي مجلد حسب الحد الأدنى للحجم وحذفها بأمان.",
+            largePanel);
 
+        _hub.AddSubPage(
+            "كاشف الملفات المكررة",
+            "مقارنة الملفات بدقة SHA-256 لاكتشاف النسخ المكررة الزائدة وحذفها مع إبقاء النسخة الأصلية.",
+            dupPanel);
+
+        _hub.AddSubPage(
+            "تنظيف المجلدات الفارغة",
+            "البحث عن المجلدات الفارغة داخل أي مسار وإزالتها لتنظيم القرص.",
+            emptyPanel);
+
+        _hub.AddSubPage(
+            "تحسين الأقراص والاستثناءات",
+            "تحسين TRIM لأقراص SSD وإلغاء التجزئة لـ HDD، وإدارة قائمة المجلدات المستثناة نهائياً.",
+            drivesPanel,
+            RefreshDrivesAsync);
+
+        Controls.Add(_hub);
         PopulateCategoriesList();
         PopulateExcludedFolders();
     }
 
-    private (ListView, Label) BuildCleanTab(TabPage tab)
+    private (ListView, Label) BuildCleanTab(Panel tab)
     {
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -160,7 +172,7 @@ public sealed class StoragePanel : UserControl
         return (list, totalLabel);
     }
 
-    private (TextBox, NumericUpDown, ListView) BuildLargeFilesTab(TabPage tab)
+    private (TextBox, NumericUpDown, ListView) BuildLargeFilesTab(Panel tab)
     {
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -200,7 +212,7 @@ public sealed class StoragePanel : UserControl
         return (folderBox, minMb, list);
     }
 
-    private (TextBox, NumericUpDown, ListView) BuildDuplicateFilesTab(TabPage tab)
+    private (TextBox, NumericUpDown, ListView) BuildDuplicateFilesTab(Panel tab)
     {
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -242,7 +254,7 @@ public sealed class StoragePanel : UserControl
         return (folderBox, minKb, list);
     }
 
-    private (TextBox, ListView) BuildEmptyFoldersTab(TabPage tab)
+    private (TextBox, ListView) BuildEmptyFoldersTab(Panel tab)
     {
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -275,7 +287,7 @@ public sealed class StoragePanel : UserControl
         return (folderBox, list);
     }
 
-    private (ListView, ListBox) BuildDrivesAndExclusionsTab(TabPage tab)
+    private (ListView, ListBox) BuildDrivesAndExclusionsTab(Panel tab)
     {
         var split = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
         split.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
@@ -672,7 +684,7 @@ public sealed class StoragePanel : UserControl
         }
     }
 
-    private (TextBox, Label, ListView, Button) BuildFolderAnalyzerTab(TabPage tab)
+    private (TextBox, Label, ListView, Button) BuildFolderAnalyzerTab(Panel tab)
     {
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 4, ColumnCount = 1 };
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));

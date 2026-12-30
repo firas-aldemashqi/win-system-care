@@ -40,7 +40,6 @@ public sealed class MainForm : Form
 
     private DateTime _lastAutoRamRunUtc = DateTime.MinValue;
     private bool _allowRealClose;
-    private bool _bloatwareLoadedOnce;
     private bool _hotkeyRegistered;
     private int _activeSectionIndex = -1;
 
@@ -301,13 +300,29 @@ public sealed class MainForm : Form
         if (keyData == (Keys.Alt | Keys.D5)) { SwitchSection(4); return true; }
         if (keyData == (Keys.Alt | Keys.D6)) { SwitchSection(5); return true; }
 
+        if (keyData == (Keys.Alt | Keys.Right) || keyData == Keys.Escape)
+        {
+            if (ActiveControl is ComboBox cb && cb.DroppedDown)
+                return base.ProcessCmdKey(ref msg, keyData);
+
+            if (_activeSectionIndex >= 0 && _sections[_activeSectionIndex] is INavigableSection nav && nav.TryGoBack())
+                return true;
+        }
+
         if (keyData == Keys.F6)
         {
             if (_navList.Focused && _activeSectionIndex >= 0)
             {
                 var active = _sections[_activeSectionIndex];
-                active.Focus();
-                active.SelectNextControl(active, forward: true, tabStopOnly: true, nested: true, wrap: true);
+                if (active is INavigableSection nav)
+                {
+                    nav.FocusPrimaryControl();
+                }
+                else
+                {
+                    active.Focus();
+                    active.SelectNextControl(active, forward: true, tabStopOnly: true, nested: true, wrap: true);
+                }
             }
             else
             {
@@ -351,6 +366,11 @@ public sealed class MainForm : Form
 
         _activeSectionIndex = index;
         var target = _sections[index];
+        if (target is INavigableSection navSection)
+        {
+            navSection.ResetToHub();
+        }
+
         _contentHost.SuspendLayout();
         _contentHost.Controls.Clear();
         _contentHost.Controls.Add(target);
@@ -358,8 +378,15 @@ public sealed class MainForm : Form
 
         if (moveFocusToContent)
         {
-            target.Focus();
-            target.SelectNextControl(target, forward: true, tabStopOnly: true, nested: true, wrap: true);
+            if (target is INavigableSection navFocus)
+            {
+                navFocus.FocusPrimaryControl();
+            }
+            else
+            {
+                target.Focus();
+                target.SelectNextControl(target, forward: true, tabStopOnly: true, nested: true, wrap: true);
+            }
         }
 
         if (announce)
@@ -374,11 +401,6 @@ public sealed class MainForm : Form
         else if (index == 2)
         {
             _ramPanel.RefreshRamAndProcesses(announce: false);
-        }
-        else if (index == 3 && !_bloatwareLoadedOnce)
-        {
-            _bloatwareLoadedOnce = true;
-            await _bloatwarePanel.RefreshAllAsync();
         }
         else if (index == 5)
         {

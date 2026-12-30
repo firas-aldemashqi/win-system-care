@@ -5,19 +5,20 @@ using WinSystemCare.Core.Services;
 
 namespace WinSystemCare.App.Controls;
 
-public sealed class SystemHealthPanel : UserControl
+public sealed class SystemHealthPanel : UserControl, INavigableSection
 {
     private readonly SystemMaintenanceService _maintenanceService;
     private readonly HardwareHealthService _healthService;
     private readonly RestorePointService _restorePointService;
     private readonly ExecutionLogger _logger;
     private readonly Action<string, bool> _statusCallback;
+    private readonly SettingsHubPanel _hub;
 
-    // تبويب الإصلاح والشبكة
+    // صفحة الإصلاح والشبكة
     private readonly ListView _repairToolsList;
     private readonly TextBox _repairOutputBox;
 
-    // تبويب صحة الجهاز والطاقة
+    // صفحة صحة الجهاز والطاقة
     private readonly ListView _disksHealthList;
     private readonly TextBox _batteryReportBox;
     private readonly ComboBox _powerPlansCombo;
@@ -27,12 +28,17 @@ public sealed class SystemHealthPanel : UserControl
     private bool _hibernationEnabled;
     private long _hibernationBytes;
 
-    // تبويب نقاط الاستعادة
+    // صفحة نقاط الاستعادة
     private readonly Label _restoreSummaryLabel;
     private readonly ListView _restorePointsList;
     private readonly Button _btnDeleteRestorePoint;
 
     private bool _healthLoadedOnce;
+
+    public bool CanGoBack => _hub.CanGoBack;
+    public bool TryGoBack() => _hub.TryGoBack();
+    public void ResetToHub() => _hub.ResetToHub();
+    public void FocusPrimaryControl() => _hub.FocusPrimaryControl();
 
     public SystemHealthPanel(
         SystemMaintenanceService maintenanceService,
@@ -51,54 +57,47 @@ public sealed class SystemHealthPanel : UserControl
         Dock = DockStyle.Fill;
         AccessibleName = "صيانة النظام وصحة الجهاز";
 
-        var root = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            Padding = new Padding(10),
-            RowCount = 2,
-            ColumnCount = 1
-        };
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        _hub = new SettingsHubPanel(
+            "صيانة النظام وصحة الجهاز",
+            "اختر أداة بالأسهم واضغط Enter أو مسافة لفتحها (Escape أو Alt+سهم يمين للرجوع).");
 
-        root.Controls.Add(NvdaHelper.CreateHeading("صيانة النظام وصحة الجهاز — أدوات ويندوز الرسمية"), 0, 0);
+        var repairPanel = new Panel { Dock = DockStyle.Fill };
+        (_repairToolsList, _repairOutputBox) = BuildRepairTab(repairPanel);
 
-        var tabs = new TabControl
-        {
-            Dock = DockStyle.Fill,
-            RightToLeft = RightToLeft.Yes,
-            RightToLeftLayout = true,
-            AccessibleName = "تبويبات صيانة النظام وصحة الجهاز"
-        };
+        var hardwarePanel = new Panel { Dock = DockStyle.Fill };
+        (_disksHealthList, _batteryReportBox, _powerPlansCombo, _hibernationLabel, _btnToggleHibernation) = BuildHardwareTab(hardwarePanel);
 
-        var repairTab = new TabPage("إصلاح النظام والشبكة") { Padding = new Padding(8) };
-        (_repairToolsList, _repairOutputBox) = BuildRepairTab(repairTab);
+        var restorePanel = new Panel { Dock = DockStyle.Fill };
+        (_restoreSummaryLabel, _restorePointsList, _btnDeleteRestorePoint) = BuildRestorePointsTab(restorePanel);
 
-        var hardwareTab = new TabPage("صحة الجهاز والطاقة") { Padding = new Padding(8) };
-        (_disksHealthList, _batteryReportBox, _powerPlansCombo, _hibernationLabel, _btnToggleHibernation) = BuildHardwareTab(hardwareTab);
+        _hub.AddSubPage(
+            "إصلاح النظام والشبكة",
+            "أدوات ويندوز الرسمية: تنظيف DNS، إعادة ضبط الشبكة، SFC /scannow، DISM، إنعاش Explorer، وإعادة تشغيل الصوت.",
+            repairPanel);
 
-        var restoreTab = new TabPage("إدارة نقاط الاستعادة") { Padding = new Padding(8) };
-        (_restoreSummaryLabel, _restorePointsList, _btnDeleteRestorePoint) = BuildRestorePointsTab(restoreTab);
-
-        tabs.TabPages.AddRange([repairTab, hardwareTab, restoreTab]);
-        tabs.SelectedIndexChanged += async (_, _) =>
-        {
-            if (tabs.SelectedIndex == 1 && !_healthLoadedOnce)
+        _hub.AddSubPage(
+            "صحة الجهاز والبطارية والطاقة",
+            "فحص SMART للأقراص، تقرير صحة البطارية المفصّل، التبديل بين خطط الطاقة، وإدارة ملف الإسبات hiberfil.sys.",
+            hardwarePanel,
+            async () =>
             {
-                _healthLoadedOnce = true;
-                await RefreshHardwareAndPowerAsync(announce: false);
-            }
-            else if (tabs.SelectedIndex == 2)
-            {
-                await RefreshRestorePointsAsync(announce: false);
-            }
-        };
+                if (!_healthLoadedOnce)
+                {
+                    _healthLoadedOnce = true;
+                    await RefreshHardwareAndPowerAsync(announce: false);
+                }
+            });
 
-        root.Controls.Add(tabs, 0, 1);
-        Controls.Add(root);
+        _hub.AddSubPage(
+            "إدارة نقاط الاستعادة",
+            "عرض نقاط استعادة النظام الموجودة، إنشاء نقطة استعادة يدوية، أو حذف النقاط القديمة لتوفير المساحة.",
+            restorePanel,
+            () => RefreshRestorePointsAsync(announce: false));
+
+        Controls.Add(_hub);
     }
 
-    private (ListView, TextBox) BuildRepairTab(TabPage tab)
+    private (ListView, TextBox) BuildRepairTab(Panel tab)
     {
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
@@ -161,7 +160,7 @@ public sealed class SystemHealthPanel : UserControl
         list.Items.Add(item);
     }
 
-    private (ListView, TextBox, ComboBox, Label, Button) BuildHardwareTab(TabPage tab)
+    private (ListView, TextBox, ComboBox, Label, Button) BuildHardwareTab(Panel tab)
     {
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 4, ColumnCount = 1 };
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 42));
@@ -229,7 +228,7 @@ public sealed class SystemHealthPanel : UserControl
         return (diskList, batBox, planCombo, hiberLabel, btnHiber);
     }
 
-    private (Label, ListView, Button) BuildRestorePointsTab(TabPage tab)
+    private (Label, ListView, Button) BuildRestorePointsTab(Panel tab)
     {
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
