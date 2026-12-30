@@ -95,4 +95,57 @@ public sealed class ReliabilityFixesTests
         var formatted = new DateTime(2026, 12, 30).ToString("yyyy-MM-dd", culture);
         Assert.Equal("2026-12-30", formatted);
     }
+
+    [Fact]
+    public void WindowsOldCategory_IsUncheckedByDefault_AndMentionsRestorePointCannotRecoverIt()
+    {
+        var svc = new StorageService();
+        var winOld = svc.BuildDefaultCategories().Single(c => c.Id == StorageCategoryId.WindowsOldUpgrade);
+
+        Assert.False(winOld.SelectedByDefault);
+        Assert.False(winOld.IsSelected);
+        Assert.Contains("نقطة استعادة النظام", winOld.CautionNoteAr);
+    }
+
+    [Fact]
+    public async Task CleanWindowsOld_RespectsNestedExclusion_AndMeasuresRealFreedBytesWithoutPriorScan()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"wsc_winold_test_{Guid.NewGuid():N}");
+        var keptDir = Path.Combine(tempRoot, "Users", "KeepMe");
+        var deleteDir = Path.Combine(tempRoot, "Windows", "System32");
+        Directory.CreateDirectory(keptDir);
+        Directory.CreateDirectory(deleteDir);
+
+        var keptFile = Path.Combine(keptDir, "important.txt");
+        var deletableFile = Path.Combine(deleteDir, "old.bin");
+        await File.WriteAllBytesAsync(keptFile, new byte[512]);
+        await File.WriteAllBytesAsync(deletableFile, new byte[4096]);
+
+        try
+        {
+            Assert.True(StorageService.HasExclusionInsidePath(tempRoot, [keptDir]));
+            Assert.False(StorageService.HasExclusionInsidePath(tempRoot, [Path.GetTempPath()]));
+
+            var category = new StorageCategoryItem
+            {
+                Id = StorageCategoryId.WindowsOldUpgrade,
+                DisplayNameAr = "Windows.old",
+                IsSelected = true,
+                ScannedBytes = 0, // بدون فحص مسبق
+                TargetPaths = [tempRoot]
+            };
+
+            var svc = new StorageService();
+            var cleanRes = await svc.CleanCategoriesAsync([category], [keptDir]);
+
+            Assert.True(File.Exists(keptFile));
+            Assert.False(File.Exists(deletableFile));
+            Assert.Equal(4096, cleanRes.FreedBytes);
+            Assert.Equal(1, cleanRes.DeletedFilesCount);
+        }
+        finally
+        {
+            try { Directory.Delete(tempRoot, recursive: true); } catch { }
+        }
+    }
 }

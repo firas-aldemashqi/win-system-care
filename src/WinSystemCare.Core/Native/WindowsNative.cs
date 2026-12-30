@@ -164,7 +164,11 @@ public static class WindowsNative
                 Attributes = SePrivilegeEnabled
             };
 
-            return AdjustTokenPrivileges(tokenHandle, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero);
+            if (!AdjustTokenPrivileges(tokenHandle, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero))
+                return false;
+
+            // AdjustTokenPrivileges يرجع true حتى مع ERROR_NOT_ALL_ASSIGNED (1300)؛ نفحص رمز الخطأ للتأكد الفعلي
+            return Marshal.GetLastWin32Error() == 0;
         }
         finally
         {

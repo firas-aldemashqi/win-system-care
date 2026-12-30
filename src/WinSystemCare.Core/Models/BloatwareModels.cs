@@ -36,6 +36,7 @@ public sealed class ServiceBackupEntry
 public sealed class OperationOutcome
 {
     public bool Success { get; init; }
+    public bool HasWarnings { get; init; }
     public string MessageAr { get; init; } = string.Empty;
     public string? TechnicalDetails { get; init; }
 }

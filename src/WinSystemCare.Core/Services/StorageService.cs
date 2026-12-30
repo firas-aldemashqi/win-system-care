@@ -105,7 +105,7 @@ public sealed class StorageService
                 DisplayNameAr = "نسخة ويندوز السابقة بعد الترقية (Windows.old)",
                 DescriptionAr = "نسخة قديمة يحتفظ بها ويندوز بعد الترقية الكبرى وقد تستهلك مساحة كبيرة.",
                 Safety = SafetyLevel.Caution,
-                CautionNoteAr = "حذف هذه النسخة يمنع العودة لإصدار ويندوز السابق؛ تأكد أن جهازك يعمل بشكل ممتاز الآن.",
+                CautionNoteAr = "حذف هذه النسخة يُغلق الرجوع إلى إصدار ويندوز السابق نهائياً، ونقطة استعادة النظام لا تُعيدها بعد الحذف؛ تأكد أن جهازك يعمل بشكل ممتاز الآن.",
                 SelectedByDefault = false,
                 TargetPaths = [Path.Combine(Path.GetPathRoot(windowsDir) ?? @"C:\", "Windows.old")]
             },
@@ -318,34 +318,10 @@ public sealed class StorageService
 
             if (category.Id == StorageCategoryId.WindowsOldUpgrade)
             {
-                if (OperatingSystem.IsWindows())
+                var winOldPath = category.TargetPaths.FirstOrDefault();
+                if (!string.IsNullOrWhiteSpace(winOldPath) && Directory.Exists(winOldPath) && !IsExcluded(winOldPath, exclusions))
                 {
-                    var winOldPath = category.TargetPaths.FirstOrDefault();
-                    if (!string.IsNullOrWhiteSpace(winOldPath) && Directory.Exists(winOldPath) && !IsExcluded(winOldPath, exclusions))
-                    {
-                        long beforeSize = category.ScannedBytes;
-                        try
-                        {
-                            // ملفات Windows.old مملوكة لـ TrustedInstaller، لذا نمنح مجموعة المسؤولين (*S-1-5-32-544) الملكية والصلاحيات قبل الإزالة
-                            await ProcessRunner.RunAsync("takeown.exe", $"/F \"{winOldPath}\" /R /A /D Y", cancellationToken, timeoutMs: 300_000);
-                            await ProcessRunner.RunAsync("icacls.exe", $"\"{winOldPath}\" /grant \"*S-1-5-32-544:F\" /T /C /Q", cancellationToken, timeoutMs: 300_000);
-                            await ProcessRunner.RunAsync("cmd.exe", $"/c rd /s /q \"{winOldPath}\"", cancellationToken, timeoutMs: 300_000);
-
-                            if (!Directory.Exists(winOldPath))
-                            {
-                                result.FreedBytes += beforeSize;
-                                result.ExecutedCategories.Add(category.DisplayNameAr);
-                            }
-                            else
-                            {
-                                result.Warnings.Add("تم حذف معظم محتويات Windows.old لكن بقيت بعض الملفات المقفلة من النظام؛ يُنصح باستكمال إزالتها عبر أداة تنظيف القرص في ويندوز.");
-                            }
-                        }
-                        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-                        {
-                            result.Warnings.Add("استغرق حذف Windows.old وقتاً أطول من المعتاد؛ بقيت بعض الملفات.");
-                        }
-                    }
+                    await CleanWindowsOldDirectoryAsync(winOldPath, exclusions, result, category.DisplayNameAr, cancellationToken);
                 }
                 continue;
             }
@@ -791,6 +767,132 @@ public sealed class StorageService
                 return true;
         }
         return false;
+    }
+
+    public static bool HasExclusionInsidePath(string rootPath, IEnumerable<string>? excludedFolders)
+    {
+        var normalizedExclusions = NormalizeExclusions(excludedFolders);
+        if (normalizedExclusions.Count == 0 || string.IsNullOrWhiteSpace(rootPath))
+            return false;
+
+        string normalizedRoot;
+        try
+        {
+            normalizedRoot = Path.GetFullPath(rootPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+        catch
+        {
+            return false;
+        }
+
+        var prefix = normalizedRoot + Path.DirectorySeparatorChar;
+        return normalizedExclusions.Any(ex => ex.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static long MeasureDirectorySizeSafe(string rootPath, List<string> exclusions, CancellationToken cancellationToken)
+    {
+        long total = 0;
+        foreach (var file in EnumerateFilesSafe(rootPath, "*", exclusions, cancellationToken))
+        {
+            try
+            {
+                total += new FileInfo(file).Length;
+            }
+            catch { }
+        }
+        return total;
+    }
+
+    private static async Task CleanWindowsOldDirectoryAsync(
+        string winOldPath,
+        List<string> exclusions,
+        StorageCleanResult result,
+        string displayNameAr,
+        CancellationToken cancellationToken)
+    {
+        bool hasNestedExclusions = HasExclusionInsidePath(winOldPath, exclusions);
+
+        // إذا كانت هناك استثناءات داخل شجرة Windows.old، ننظف ملفاً بملف احتراماً للاستثناءات ونحسب الحجم الفعلي لكل ملف محذوف
+        if (hasNestedExclusions || !OperatingSystem.IsWindows())
+        {
+            int skippedInWinOld = 0;
+            foreach (var file in EnumerateFilesSafe(winOldPath, "*", exclusions, cancellationToken).ToList())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    var fi = new FileInfo(file);
+                    long size = fi.Length;
+                    fi.IsReadOnly = false;
+                    fi.Delete();
+                    result.FreedBytes += size;
+                    result.DeletedFilesCount++;
+                }
+                catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows())
+                {
+                    try
+                    {
+                        var fi = new FileInfo(file);
+                        long size = fi.Length;
+                        await ProcessRunner.RunAsync("takeown.exe", $"/F \"{file}\" /A", cancellationToken, timeoutMs: 30_000);
+                        await ProcessRunner.RunAsync("icacls.exe", $"\"{file}\" /grant \"*S-1-5-32-544:F\" /Q", cancellationToken, timeoutMs: 30_000);
+                        fi.IsReadOnly = false;
+                        fi.Delete();
+                        result.FreedBytes += size;
+                        result.DeletedFilesCount++;
+                    }
+                    catch
+                    {
+                        skippedInWinOld++;
+                        result.SkippedFilesCount++;
+                    }
+                }
+                catch
+                {
+                    skippedInWinOld++;
+                    result.SkippedFilesCount++;
+                }
+            }
+
+            TryRemoveEmptySubdirectories(winOldPath, exclusions);
+            result.ExecutedCategories.Add(displayNameAr);
+            if (skippedInWinOld > 0)
+            {
+                result.Warnings.Add($"تعذر حذف {skippedInWinOld} ملف مقفل داخل Windows.old (مع احترام جميع المجلدات المستثناة).");
+            }
+            return;
+        }
+
+        // عدم وجود استثناءات داخل الشجرة: نقيس الحجم الفعلي قبل الحذف وبعده (ولا نعتمد على ScannedBytes)
+        long beforeBytes = await Task.Run(() => MeasureDirectorySizeSafe(winOldPath, exclusions, cancellationToken), cancellationToken);
+        try
+        {
+            await ProcessRunner.RunAsync("takeown.exe", $"/F \"{winOldPath}\" /R /A /D Y", cancellationToken, timeoutMs: 300_000);
+            await ProcessRunner.RunAsync("icacls.exe", $"\"{winOldPath}\" /grant \"*S-1-5-32-544:F\" /T /C /Q", cancellationToken, timeoutMs: 300_000);
+            await ProcessRunner.RunAsync("cmd.exe", $"/c rd /s /q \"{winOldPath}\"", cancellationToken, timeoutMs: 300_000);
+
+            long afterBytes = Directory.Exists(winOldPath)
+                ? await Task.Run(() => MeasureDirectorySizeSafe(winOldPath, exclusions, cancellationToken), cancellationToken)
+                : 0;
+            result.FreedBytes += Math.Max(0, beforeBytes - afterBytes);
+
+            if (!Directory.Exists(winOldPath))
+            {
+                result.ExecutedCategories.Add(displayNameAr);
+            }
+            else
+            {
+                result.Warnings.Add("تم حذف معظم محتويات Windows.old لكن بقيت بعض الملفات المقفلة من النظام؛ يُنصح باستكمال إزالتها عبر أداة تنظيف القرص في ويندوز.");
+            }
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            long afterBytes = Directory.Exists(winOldPath)
+                ? await Task.Run(() => MeasureDirectorySizeSafe(winOldPath, exclusions, cancellationToken), cancellationToken)
+                : 0;
+            result.FreedBytes += Math.Max(0, beforeBytes - afterBytes);
+            result.Warnings.Add("استغرق حذف Windows.old وقتاً أطول من المعتاد؛ بقيت بعض الملفات.");
+        }
     }
 
     private static bool PathEquals(string a, string b)

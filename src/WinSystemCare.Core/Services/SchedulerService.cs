@@ -160,7 +160,9 @@ public sealed class SchedulerService
         CancellationToken cancellationToken = default)
     {
         var summaryParts = new List<string>();
-        bool allSucceeded = true;
+        int attemptedSteps = 0;
+        int failedSteps = 0;
+        bool hasWarnings = false;
 
         try
         {
@@ -189,10 +191,11 @@ public sealed class SchedulerService
 
             if (categories.Any(c => c.IsSelected))
             {
+                attemptedSteps++;
                 var cleanRes = await _storageService.CleanCategoriesAsync(
                     categories, settings.ExcludedStorageFolders, cancellationToken: cancellationToken);
                 if (cleanRes.Warnings.Count > 0)
-                    allSucceeded = false;
+                    hasWarnings = true;
                 summaryParts.Add($"تنظيف التخزين: تم تحرير {ByteSizeFormatter.Format(cleanRes.FreedBytes)} ({cleanRes.DeletedFilesCount} ملف)");
             }
 
@@ -200,6 +203,7 @@ public sealed class SchedulerService
             if (rule.Actions.HasFlag(ScheduledActionFlags.OptimizeRamLight) ||
                 rule.Actions.HasFlag(ScheduledActionFlags.OptimizeRamDeep))
             {
+                attemptedSteps++;
                 bool deep = rule.Actions.HasFlag(ScheduledActionFlags.OptimizeRamDeep);
                 var ramRes = await _ramService.OptimizeRamAsync(new RamCleanOptions
                 {
@@ -210,13 +214,14 @@ public sealed class SchedulerService
                 }, settings.ExcludedRamProcesses, cancellationToken);
 
                 if (ramRes.WarningsAr.Count > 0)
-                    allSucceeded = false;
+                    hasWarnings = true;
                 summaryParts.Add($"تحسين الرام: تم تحرير {ByteSizeFormatter.Format(ramRes.FreedBytes)}");
             }
 
             // 3. تحسين الأقراص
             if (rule.Actions.HasFlag(ScheduledActionFlags.OptimizeDrives))
             {
+                attemptedSteps++;
                 var drives = await _storageService.GetDrivesSummaryAsync(cancellationToken);
                 int okDrives = 0;
                 foreach (var drive in drives)
@@ -224,18 +229,21 @@ public sealed class SchedulerService
                     var dRes = await _storageService.OptimizeDriveAsync(drive, cancellationToken);
                     if (dRes.Success) okDrives++;
                 }
-                if (drives.Count > 0 && okDrives < drives.Count)
-                    allSucceeded = false;
+                if (drives.Count > 0 && okDrives == 0)
+                    failedSteps++;
+                else if (drives.Count > 0 && okDrives < drives.Count)
+                    hasWarnings = true;
                 summaryParts.Add($"تحسين الأقراص: {okDrives} من {drives.Count} قرص");
             }
 
             // 4. إنعاش اتصال الإنترنت
             if (rule.Actions.HasFlag(ScheduledActionFlags.FlushDns))
             {
+                attemptedSteps++;
                 var maint = new SystemMaintenanceService();
                 var dnsRes = await maint.FlushDnsAsync(cancellationToken);
                 if (!dnsRes.Success)
-                    allSucceeded = false;
+                    failedSteps++;
                 summaryParts.Add(dnsRes.Success ? "إنعاش اتصال الإنترنت: تم بنجاح" : "إنعاش اتصال الإنترنت: تعذر");
             }
 
@@ -243,17 +251,24 @@ public sealed class SchedulerService
                 ? string.Join(" | ", summaryParts)
                 : "لم تكن هناك مهام محددة داخل القاعدة.";
 
+            // الفشل الحقيقي يحدث فقط إذا فشلت جميع الخطوات المنفذة (أما التحذيرات البسيطة فتُسجّل كملاحظة دون إرجاع رمز فشل 1 لمجدول ويندوز)
+            bool hardFailure = attemptedSteps > 0 && failedSteps >= attemptedSteps;
+            bool anyIssue = hardFailure || failedSteps > 0 || hasWarnings;
+
             rule.LastRunAt = DateTime.Now;
             rule.LastRunSummaryAr = fullSummary;
             _settingsStore.Save(settings);
-            _logger.Append(source, $"تنفيذ الجدول: {rule.Name}", allSucceeded, fullSummary);
+            _logger.Append(source, $"تنفيذ الجدول: {rule.Name}", !anyIssue, fullSummary);
 
             return new OperationOutcome
             {
-                Success = allSucceeded,
-                MessageAr = allSucceeded
+                Success = !hardFailure,
+                HasWarnings = !hardFailure && anyIssue,
+                MessageAr = !anyIssue
                     ? $"تم تنفيذ المهمة ({rule.Name}): {fullSummary}"
-                    : $"اكتمل تنفيذ المهمة ({rule.Name}) مع بعض الملاحظات: {fullSummary}"
+                    : hardFailure
+                        ? $"تعذر تنفيذ المهمة ({rule.Name}): {fullSummary}"
+                        : $"اكتمل تنفيذ المهمة ({rule.Name}) مع بعض الملاحظات: {fullSummary}"
             };
         }
         catch (Exception ex)

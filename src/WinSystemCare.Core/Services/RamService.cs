@@ -137,8 +137,8 @@ public sealed class RamService
 
             if (options.TrimWorkingSets)
             {
-                if (OperatingSystem.IsWindows())
-                    WindowsNative.EnablePrivilege("SeDebugPrivilege");
+                bool debugPrivOk = !OperatingSystem.IsWindows() || WindowsNative.EnablePrivilege("SeDebugPrivilege");
+                int openFailedCount = 0;
 
                 foreach (var proc in Process.GetProcesses())
                 {
@@ -167,6 +167,10 @@ public sealed class RamService
                                     WindowsNative.CloseHandle(handle);
                                 }
                             }
+                            else
+                            {
+                                openFailedCount++;
+                            }
                         }
                     }
                     catch { }
@@ -174,6 +178,18 @@ public sealed class RamService
                     {
                         proc.Dispose();
                     }
+                }
+
+                if (OperatingSystem.IsWindows() && trimmedCount == 0)
+                {
+                    if (!debugPrivOk)
+                        warnings.Add("تعذر تفعيل صلاحية الوصول للعمليات ولم يتم تحرير ذاكرة أي برنامج (تأكد من تشغيل الأداة بصلاحيات المسؤول).");
+                    else if (openFailedCount > 0)
+                        warnings.Add("تعذر الوصول إلى البرامج الجارية لتحرير ذاكرتها (تأكد من تشغيل الأداة بصلاحيات المسؤول).");
+                }
+                else if (OperatingSystem.IsWindows() && !debugPrivOk && openFailedCount > 0)
+                {
+                    warnings.Add($"لم تتوفر صلاحية الوصول الكامل لبعض عمليات النظام (تم تخطي {openFailedCount} عملية).");
                 }
 
                 actions.Add($"تحرير الذاكرة الزائدة لـ {trimmedCount} برنامج (مع حماية {skippedProtected} عملية أساسية ومستثناة).");
@@ -246,11 +262,12 @@ public sealed class RamService
                 return new OperationOutcome { Success = false, MessageAr = "تقليص ذاكرة العملية متاح على ويندوز فقط." };
             }
 
-            WindowsNative.EnablePrivilege("SeDebugPrivilege");
+            bool debugPrivOk = WindowsNative.EnablePrivilege("SeDebugPrivilege");
             var handle = WindowsNative.OpenProcess(ProcessQueryLimitedInformation | ProcessSetQuota, false, proc.Id);
             if (handle == IntPtr.Zero)
             {
-                return new OperationOutcome { Success = false, MessageAr = $"تعذر الوصول للعملية ({proc.ProcessName})." };
+                var hint = debugPrivOk ? string.Empty : " بسبب نقص الصلاحيات (تأكد من التشغيل كمسؤول)";
+                return new OperationOutcome { Success = false, MessageAr = $"تعذر الوصول للعملية ({proc.ProcessName}){hint}." };
             }
 
             try

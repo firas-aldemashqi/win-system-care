@@ -281,8 +281,13 @@ public sealed class RamPanel : UserControl
         RefreshRamAndProcesses(announce: false);
 
         var summary = $"اكتمل تنظيف الرام: تم تحرير {ByteSizeFormatter.Format(result.FreedBytes)} من {result.TrimmedProcessCount} برنامج، مع حماية {result.SkippedProtectedCount} عملية أساسية.";
-        _logger.Append("يدوي", "تحسين الرام", true, summary);
-        _statusCallback(summary, false);
+        bool cleanOk = result.WarningsAr.Count == 0;
+        if (!cleanOk)
+        {
+            summary += $" | تنبيه: {string.Join("؛ ", result.WarningsAr)}";
+        }
+        _logger.Append("يدوي", "تحسين الرام", cleanOk, summary);
+        _statusCallback(summary, !cleanOk);
     }
 
     private void TrimSelectedProcess()
