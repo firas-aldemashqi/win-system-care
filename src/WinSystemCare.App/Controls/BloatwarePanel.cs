@@ -11,6 +11,7 @@ public sealed class BloatwarePanel : UserControl, INavigableSection
     private readonly BloatwareService _bloatwareService;
     private readonly Win32AppsService _win32AppsService;
     private readonly StartupService _startupService;
+    private readonly RestorePointService _restorePointService;
     private readonly AppSettings _settings;
     private readonly SettingsStore _settingsStore;
     private readonly ExecutionLogger _logger;
@@ -25,7 +26,7 @@ public sealed class BloatwarePanel : UserControl, INavigableSection
     private List<WindowsAppItem> _apps = [];
     private bool _appsLoadedOnce;
 
-    // 2. البرامج التقليدية (Win32)
+    // 2. البرامج المثبتة على الجهاز (Win32)
     private readonly TextBox _win32SearchBox;
     private readonly ComboBox _win32FilterCombo;
     private readonly ListView _win32List;
@@ -59,6 +60,7 @@ public sealed class BloatwarePanel : UserControl, INavigableSection
         BloatwareService bloatwareService,
         Win32AppsService win32AppsService,
         StartupService startupService,
+        RestorePointService restorePointService,
         AppSettings settings,
         SettingsStore settingsStore,
         ExecutionLogger logger,
@@ -67,6 +69,7 @@ public sealed class BloatwarePanel : UserControl, INavigableSection
         _bloatwareService = bloatwareService;
         _win32AppsService = win32AppsService;
         _startupService = startupService;
+        _restorePointService = restorePointService;
         _settings = settings;
         _settingsStore = settingsStore;
         _logger = logger;
@@ -439,16 +442,44 @@ public sealed class BloatwarePanel : UserControl, INavigableSection
             return;
         }
 
+        if (confirm.GetOption("restorePoint", _settings.CreateRestorePointBeforeChanges))
+        {
+            if (!await TryCreateRestorePointOrAskAsync($"قبل حذف التطبيق {app.PackageName}"))
+                return;
+        }
+
         _statusCallback($"جارٍ إزالة ({app.DisplayNameAr})...", false);
         var res = await _bloatwareService.RemoveAppAsync(
             app,
             removeProvisionedForAllUsers: confirm.GetOption("allUsers"),
             confirmedCaution: true,
-            createRestorePoint: confirm.GetOption("restorePoint", _settings.CreateRestorePointBeforeChanges));
+            createRestorePoint: false);
 
         _logger.Append("يدوي", $"حذف تطبيق: {app.DisplayNameAr}", res.Success, res.MessageAr);
         if (res.Success) await LoadAppsAsync(announce: false);
         _statusCallback(res.MessageAr, !res.Success);
+    }
+
+    private async Task<bool> TryCreateRestorePointOrAskAsync(string description)
+    {
+        _statusCallback("جارٍ إنشاء نقطة استعادة للنظام قبل التنفيذ...", false);
+        var rpRes = await _restorePointService.CreateRestorePointAsync(description);
+        if (rpRes.Success)
+            return true;
+
+        _logger.Append("نقاط الاستعادة", description, false, rpRes.MessageAr);
+        bool proceed = SafetyConfirmDialog.Confirm(
+            this,
+            "تعذر إنشاء نقطة استعادة للنظام",
+            $"{rpRes.MessageAr}{Environment.NewLine}{Environment.NewLine}هل تريد المتابعة بدون إنشاء نقطة استعادة، أم إلغاء العملية الآن؟",
+            "نعم، المتابعة بدون نقطة استعادة");
+
+        if (!proceed)
+        {
+            _statusCallback("تم إلغاء العملية لعدم إنشاء نقطة استعادة للنظام.", false);
+        }
+
+        return proceed;
     }
 
     private async Task LoadWin32ProgramsAsync(bool announce)
@@ -516,11 +547,17 @@ public sealed class BloatwarePanel : UserControl, INavigableSection
         if (!confirm.Confirmed)
             return;
 
+        if (confirm.GetOption("restorePoint", _settings.CreateRestorePointBeforeChanges))
+        {
+            if (!await TryCreateRestorePointOrAskAsync($"قبل إزالة البرنامج {p.DisplayName}"))
+                return;
+        }
+
         _statusCallback($"جارٍ تشغيل إلغاء تثبيت ({p.DisplayName})...", false);
         var res = await _win32AppsService.LaunchUninstallerAsync(
             p,
             confirmedCaution: true,
-            createRestorePoint: confirm.GetOption("restorePoint", _settings.CreateRestorePointBeforeChanges));
+            createRestorePoint: false);
 
         _logger.Append("يدوي", $"إلغاء تثبيت برنامج: {p.DisplayName}", res.Success, res.MessageAr);
         await LoadWin32ProgramsAsync(announce: false);
@@ -599,10 +636,16 @@ public sealed class BloatwarePanel : UserControl, INavigableSection
             return;
         }
 
+        if (confirm.GetOption("restorePoint", _settings.CreateRestorePointBeforeChanges))
+        {
+            if (!await TryCreateRestorePointOrAskAsync($"قبل تعديل الخدمة {svc.ServiceName}"))
+                return;
+        }
+
         _statusCallback($"جارٍ تحديث الخدمة ({svc.ServiceName})...", false);
         var res = await _bloatwareService.SetServiceStartTypeAsync(
             svc, targetStartType, confirmedCaution: true, _settings, _settingsStore,
-            confirm.GetOption("restorePoint", _settings.CreateRestorePointBeforeChanges));
+            createRestorePoint: false);
 
         _logger.Append("يدوي", $"تعديل خدمة: {svc.ServiceName}", res.Success, res.MessageAr);
         await LoadServicesAsync(announce: false);

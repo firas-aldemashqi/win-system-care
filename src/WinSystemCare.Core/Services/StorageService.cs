@@ -296,15 +296,56 @@ public sealed class StorageService
             {
                 if (OperatingSystem.IsWindows())
                 {
-                    var cmd = await ProcessRunner.RunAsync(
-                        "dism.exe",
-                        "/Online /Cleanup-Image /StartComponentCleanup",
-                        cancellationToken,
-                        timeoutMs: 600_000);
-                    if (cmd.Success)
-                        result.ExecutedCategories.Add(category.DisplayNameAr);
-                    else
-                        result.Warnings.Add($"انتهى تنظيف مخلّفات تحديثات النظام مع ملاحظة (رمز {cmd.ExitCode}).");
+                    try
+                    {
+                        var cmd = await ProcessRunner.RunAsync(
+                            "dism.exe",
+                            "/Online /Cleanup-Image /StartComponentCleanup",
+                            cancellationToken,
+                            timeoutMs: 2_700_000);
+                        if (cmd.Success)
+                            result.ExecutedCategories.Add(category.DisplayNameAr);
+                        else
+                            result.Warnings.Add($"انتهى تنظيف مخلّفات تحديثات النظام مع ملاحظة (رمز {cmd.ExitCode}).");
+                    }
+                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                    {
+                        result.Warnings.Add("تجاوز تنظيف مخلّفات تحديثات النظام المهلة القصوى (45 دقيقة) ولم يكتمل.");
+                    }
+                }
+                continue;
+            }
+
+            if (category.Id == StorageCategoryId.WindowsOldUpgrade)
+            {
+                if (OperatingSystem.IsWindows())
+                {
+                    var winOldPath = category.TargetPaths.FirstOrDefault();
+                    if (!string.IsNullOrWhiteSpace(winOldPath) && Directory.Exists(winOldPath) && !IsExcluded(winOldPath, exclusions))
+                    {
+                        long beforeSize = category.ScannedBytes;
+                        try
+                        {
+                            // ملفات Windows.old مملوكة لـ TrustedInstaller، لذا نمنح مجموعة المسؤولين (*S-1-5-32-544) الملكية والصلاحيات قبل الإزالة
+                            await ProcessRunner.RunAsync("takeown.exe", $"/F \"{winOldPath}\" /R /A /D Y", cancellationToken, timeoutMs: 300_000);
+                            await ProcessRunner.RunAsync("icacls.exe", $"\"{winOldPath}\" /grant \"*S-1-5-32-544:F\" /T /C /Q", cancellationToken, timeoutMs: 300_000);
+                            await ProcessRunner.RunAsync("cmd.exe", $"/c rd /s /q \"{winOldPath}\"", cancellationToken, timeoutMs: 300_000);
+
+                            if (!Directory.Exists(winOldPath))
+                            {
+                                result.FreedBytes += beforeSize;
+                                result.ExecutedCategories.Add(category.DisplayNameAr);
+                            }
+                            else
+                            {
+                                result.Warnings.Add("تم حذف معظم محتويات Windows.old لكن بقيت بعض الملفات المقفلة من النظام؛ يُنصح باستكمال إزالتها عبر أداة تنظيف القرص في ويندوز.");
+                            }
+                        }
+                        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                        {
+                            result.Warnings.Add("استغرق حذف Windows.old وقتاً أطول من المعتاد؛ بقيت بعض الملفات.");
+                        }
+                    }
                 }
                 continue;
             }

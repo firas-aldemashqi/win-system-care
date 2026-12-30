@@ -78,20 +78,6 @@ public static class WindowsNative
         public uint Attributes;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct SystemCacheInformation64
-    {
-        public long CurrentSize;
-        public long PeakSize;
-        public long PageFaultCount;
-        public long MinimumWorkingSet;
-        public long MaximumWorkingSet;
-        public long Unused1;
-        public long Unused2;
-        public long Unused3;
-        public long Unused4;
-    }
-
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct ShFileOpStruct
     {
@@ -124,6 +110,10 @@ public static class WindowsNative
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool CloseHandle(IntPtr hObject);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetSystemFileCacheSize(IntPtr minimumFileCacheSize, IntPtr maximumFileCacheSize, uint flags);
 
     [DllImport("ntdll.dll")]
     private static extern int NtSetSystemInformation(int systemInformationClass, IntPtr systemInformation, int systemInformationLength);
@@ -205,24 +195,8 @@ public static class WindowsNative
         if (!OperatingSystem.IsWindows()) return false;
 
         EnablePrivilege("SeIncreaseQuotaPrivilege");
-        var info = new SystemCacheInformation64
-        {
-            MinimumWorkingSet = -1,
-            MaximumWorkingSet = -1
-        };
-
-        int size = Marshal.SizeOf<SystemCacheInformation64>();
-        IntPtr ptr = Marshal.AllocHGlobal(size);
-        try
-        {
-            Marshal.StructureToPtr(info, ptr, false);
-            int status = NtSetSystemInformation(SystemFileCacheInformation, ptr, size);
-            return status == 0;
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(ptr);
-        }
+        // الدالة الرسمية في kernel32.dll لتفريغ ذاكرة التخزين المؤقت لملفات النظام بتوافق تام على 64-بت و32-بت
+        return SetSystemFileCacheSize((IntPtr)(-1), (IntPtr)(-1), 0);
     }
 
     public static bool EmptyRecycleBin()

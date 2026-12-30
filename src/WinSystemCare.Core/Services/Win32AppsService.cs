@@ -116,7 +116,16 @@ public sealed class Win32AppsService
 
         if (createRestorePoint)
         {
-            await _restorePointService.CreateRestorePointAsync($"قبل إزالة البرنامج {program.DisplayName}", cancellationToken);
+            var rpRes = await _restorePointService.CreateRestorePointAsync($"قبل إزالة البرنامج {program.DisplayName}", cancellationToken);
+            if (!rpRes.Success)
+            {
+                return new OperationOutcome
+                {
+                    Success = false,
+                    MessageAr = $"تم إيقاف إلغاء التثبيت لأن إنشاء نقطة الاستعادة لم ينجح: {rpRes.MessageAr}",
+                    TechnicalDetails = rpRes.TechnicalDetails
+                };
+            }
         }
 
         try
@@ -132,12 +141,13 @@ public sealed class Win32AppsService
             if (proc != null)
             {
                 await proc.WaitForExitAsync(cancellationToken);
+                return EvaluateUninstallExitCode(proc.ExitCode, program.DisplayName);
             }
 
             return new OperationOutcome
             {
                 Success = true,
-                MessageAr = $"تم تشغيل وإتمام معالج إلغاء تثبيت ({program.DisplayName})."
+                MessageAr = $"تم تشغيل معالج إلغاء تثبيت ({program.DisplayName})."
             };
         }
         catch (Exception ex)
@@ -149,6 +159,33 @@ public sealed class Win32AppsService
                 TechnicalDetails = ex.Message
             };
         }
+    }
+
+    public static OperationOutcome EvaluateUninstallExitCode(int exitCode, string displayName)
+    {
+        return exitCode switch
+        {
+            0 => new OperationOutcome
+            {
+                Success = true,
+                MessageAr = $"تم تشغيل وإتمام معالج إلغاء تثبيت ({displayName})."
+            },
+            3010 => new OperationOutcome
+            {
+                Success = true,
+                MessageAr = $"اكتمل إلغاء تثبيت ({displayName}) بنجاح، ويُنصح بإعادة تشغيل الجهاز لإتمام الإزالة."
+            },
+            1602 => new OperationOutcome
+            {
+                Success = false,
+                MessageAr = $"تم إلغاء عملية إلغاء تثبيت ({displayName}) من قبل المستخدم."
+            },
+            _ => new OperationOutcome
+            {
+                Success = false,
+                MessageAr = $"انتهى معالج إلغاء تثبيت ({displayName}) دون اكتمال (رمز الخروج {exitCode})."
+            }
+        };
     }
 
     public static (string FileName, string Arguments) ParseUninstallCommand(string rawCommand)

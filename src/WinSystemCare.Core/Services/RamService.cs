@@ -137,6 +137,9 @@ public sealed class RamService
 
             if (options.TrimWorkingSets)
             {
+                if (OperatingSystem.IsWindows())
+                    WindowsNative.EnablePrivilege("SeDebugPrivilege");
+
                 foreach (var proc in Process.GetProcesses())
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -243,6 +246,7 @@ public sealed class RamService
                 return new OperationOutcome { Success = false, MessageAr = "تقليص ذاكرة العملية متاح على ويندوز فقط." };
             }
 
+            WindowsNative.EnablePrivilege("SeDebugPrivilege");
             var handle = WindowsNative.OpenProcess(ProcessQueryLimitedInformation | ProcessSetQuota, false, proc.Id);
             if (handle == IntPtr.Zero)
             {

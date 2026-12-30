@@ -146,13 +146,16 @@ public sealed class SystemMaintenanceService
         var dnsRes = await FlushDnsAsync(cancellationToken);
         parts.Add(dnsRes.Success ? "إنعاش اتصال الإنترنت: تم بنجاح" : "إنعاش اتصال الإنترنت: تعذر");
 
+        bool allSucceeded = storageRes.Warnings.Count == 0 && ramRes.WarningsAr.Count == 0 && dnsRes.Success;
         var summary = string.Join(" | ", parts);
-        logger.Append("صيانة سريعة شاملة", "صيانة سريعة شاملة بضغطة واحدة", true, summary);
+        logger.Append("صيانة سريعة شاملة", "صيانة سريعة شاملة بضغطة واحدة", allSucceeded, summary);
 
         return new OperationOutcome
         {
-            Success = true,
-            MessageAr = $"اكتملت الصيانة السريعة الشاملة: {summary}."
+            Success = allSucceeded,
+            MessageAr = allSucceeded
+                ? $"اكتملت الصيانة السريعة الشاملة: {summary}."
+                : $"اكتملت الصيانة السريعة الشاملة مع بعض الملاحظات: {summary}."
         };
     }
 

@@ -202,6 +202,11 @@ public sealed class UpdateService
             return (false, null, "لم يتم العثور على ملف تنفيذي مرفق في هذا الإصدار.");
         }
 
+        if (string.IsNullOrWhiteSpace(update.ChecksumFileUrl) || string.IsNullOrWhiteSpace(update.AssetFileName))
+        {
+            return (false, null, "تعذر التحقق من سلامة ملف التحديث لعدم توفر بيانات التحقق؛ تم إلغاء التحديث تلقائياً لحمايتك.");
+        }
+
         var safeTag = string.Concat(update.LatestTag.Where(c => char.IsLetterOrDigit(c) || c == '.' || c == '-'));
         var tempExe = Path.Combine(Path.GetTempPath(), $"WinSystemCare_Update_{safeTag}_{Guid.NewGuid():N}.exe");
 
@@ -229,20 +234,20 @@ public sealed class UpdateService
                 }
             }
 
-            // التحقق من بصمة SHA-256 إذا كان ملف SHA256SUMS.txt مرفقاً بالإصدار
-            if (!string.IsNullOrWhiteSpace(update.ChecksumFileUrl) && !string.IsNullOrWhiteSpace(update.AssetFileName))
+            // التحقق الإلزامي من سلامة ملف التحديث عبر ملف SHA256SUMS.txt المرفق بالإصدار
+            var checksumText = await SharedHttpClient.GetStringAsync(update.ChecksumFileUrl, cancellationToken);
+            var expectedHash = ParseSha256ForFile(checksumText, update.AssetFileName);
+            if (string.IsNullOrWhiteSpace(expectedHash))
             {
-                var checksumText = await SharedHttpClient.GetStringAsync(update.ChecksumFileUrl, cancellationToken);
-                var expectedHash = ParseSha256ForFile(checksumText, update.AssetFileName);
-                if (!string.IsNullOrWhiteSpace(expectedHash))
-                {
-                    var actualHash = ComputeFileSha256(tempExe);
-                    if (!actualHash.Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
-                    {
-                        TryDeleteFile(tempExe);
-                        return (false, null, "تعذر التأكد من سلامة ملف التحديث المحمّل؛ تم إلغاء التحديث تلقائياً لحمايتك.");
-                    }
-                }
+                TryDeleteFile(tempExe);
+                return (false, null, "لم يتم العثور على بيانات التحقق المطابقة لملف التحديث؛ تم إلغاء التحديث تلقائياً لحمايتك.");
+            }
+
+            var actualHash = ComputeFileSha256(tempExe);
+            if (!actualHash.Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
+            {
+                TryDeleteFile(tempExe);
+                return (false, null, "تعذر التأكد من سلامة ملف التحديث المحمّل؛ تم إلغاء التحديث تلقائياً لحمايتك.");
             }
 
             return (true, tempExe, "تم تنزيل التحديث بنجاح وهو جاهز للتثبيت.");

@@ -191,6 +191,8 @@ public sealed class SchedulerService
             {
                 var cleanRes = await _storageService.CleanCategoriesAsync(
                     categories, settings.ExcludedStorageFolders, cancellationToken: cancellationToken);
+                if (cleanRes.Warnings.Count > 0)
+                    allSucceeded = false;
                 summaryParts.Add($"تنظيف التخزين: تم تحرير {ByteSizeFormatter.Format(cleanRes.FreedBytes)} ({cleanRes.DeletedFilesCount} ملف)");
             }
 
@@ -207,6 +209,8 @@ public sealed class SchedulerService
                     FlushSystemFileCache = deep
                 }, settings.ExcludedRamProcesses, cancellationToken);
 
+                if (ramRes.WarningsAr.Count > 0)
+                    allSucceeded = false;
                 summaryParts.Add($"تحسين الرام: تم تحرير {ByteSizeFormatter.Format(ramRes.FreedBytes)}");
             }
 
@@ -220,6 +224,8 @@ public sealed class SchedulerService
                     var dRes = await _storageService.OptimizeDriveAsync(drive, cancellationToken);
                     if (dRes.Success) okDrives++;
                 }
+                if (drives.Count > 0 && okDrives < drives.Count)
+                    allSucceeded = false;
                 summaryParts.Add($"تحسين الأقراص: {okDrives} من {drives.Count} قرص");
             }
 
@@ -228,6 +234,8 @@ public sealed class SchedulerService
             {
                 var maint = new SystemMaintenanceService();
                 var dnsRes = await maint.FlushDnsAsync(cancellationToken);
+                if (!dnsRes.Success)
+                    allSucceeded = false;
                 summaryParts.Add(dnsRes.Success ? "إنعاش اتصال الإنترنت: تم بنجاح" : "إنعاش اتصال الإنترنت: تعذر");
             }
 
@@ -243,7 +251,9 @@ public sealed class SchedulerService
             return new OperationOutcome
             {
                 Success = allSucceeded,
-                MessageAr = $"تم تنفيذ المهمة ({rule.Name}): {fullSummary}"
+                MessageAr = allSucceeded
+                    ? $"تم تنفيذ المهمة ({rule.Name}): {fullSummary}"
+                    : $"اكتمل تنفيذ المهمة ({rule.Name}) مع بعض الملاحظات: {fullSummary}"
             };
         }
         catch (Exception ex)

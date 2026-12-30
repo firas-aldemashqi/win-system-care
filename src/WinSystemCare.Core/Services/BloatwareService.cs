@@ -219,21 +219,46 @@ public sealed class BloatwareService
 
         if (createRestorePoint)
         {
-            await _restorePointService.CreateRestorePointAsync($"قبل حذف التطبيق {app.PackageName}", cancellationToken);
+            var rpRes = await _restorePointService.CreateRestorePointAsync($"قبل حذف التطبيق {app.PackageName}", cancellationToken);
+            if (!rpRes.Success)
+            {
+                return new OperationOutcome
+                {
+                    Success = false,
+                    MessageAr = $"تم إيقاف الحذف لأن إنشاء نقطة الاستعادة لم ينجح: {rpRes.MessageAr}",
+                    TechnicalDetails = rpRes.TechnicalDetails
+                };
+            }
         }
 
         var safeFull = app.PackageFullName.Replace("'", "''");
         var safeName = app.PackageName.Replace("'", "''");
 
         var script = removeProvisionedForAllUsers
-            ? $"Get-AppxPackage -AllUsers -Name '{safeName}' | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue; " +
-              $"Get-AppxProvisionedPackage -Online | Where-Object {{ $_.DisplayName -eq '{safeName}' }} | Remove-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue"
+            ? $$"""
+                $errors = @()
+                $pkgs = @(Get-AppxPackage -AllUsers -Name '{{safeName}}' -ErrorAction SilentlyContinue)
+                foreach ($pkg in $pkgs) {
+                    try { Remove-AppxPackage -Package $pkg.PackageFullName -AllUsers -ErrorAction Stop }
+                    catch { $errors += $_.Exception.Message }
+                }
+                $prov = @(Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq '{{safeName}}' })
+                foreach ($p in $prov) {
+                    try { Remove-AppxProvisionedPackage -Online -PackageName $p.PackageName -ErrorAction Stop | Out-Null }
+                    catch { $errors += $_.Exception.Message }
+                }
+                $stillInstalled = @(Get-AppxPackage -Name '{{safeName}}' -ErrorAction SilentlyContinue)
+                if ($stillInstalled.Count -gt 0 -or $errors.Count -gt 0) {
+                    Write-Error ($errors -join '; ')
+                    exit 1
+                }
+                """
             : $"Remove-AppxPackage -Package '{safeFull}' -ErrorAction Stop";
 
         var res = await ProcessRunner.RunPowerShellAsync(script, cancellationToken, timeoutMs: 120_000);
         return res.Success
             ? new OperationOutcome { Success = true, MessageAr = $"تمت إزالة التطبيق ({app.DisplayNameAr}) بنجاح." }
-            : new OperationOutcome { Success = false, MessageAr = $"تعذرت إزالة التطبيق ({app.DisplayNameAr}).", TechnicalDetails = res.StandardError };
+            : new OperationOutcome { Success = false, MessageAr = $"تعذرت إزالة التطبيق ({app.DisplayNameAr}) بالكامل.", TechnicalDetails = res.StandardError };
     }
 
     public async Task<List<WindowsServiceItem>> GetWindowsServicesAsync(
@@ -357,7 +382,16 @@ public sealed class BloatwareService
 
         if (createRestorePoint)
         {
-            await _restorePointService.CreateRestorePointAsync($"قبل تعديل الخدمة {service.ServiceName}", cancellationToken);
+            var rpRes = await _restorePointService.CreateRestorePointAsync($"قبل تعديل الخدمة {service.ServiceName}", cancellationToken);
+            if (!rpRes.Success)
+            {
+                return new OperationOutcome
+                {
+                    Success = false,
+                    MessageAr = $"تم إيقاف تعديل الخدمة لأن إنشاء نقطة الاستعادة لم ينجح: {rpRes.MessageAr}",
+                    TechnicalDetails = rpRes.TechnicalDetails
+                };
+            }
         }
 
         var cfgRes = await ProcessRunner.RunAsync("sc.exe", $"config \"{service.ServiceName}\" start= {scStartArg}", cancellationToken);

@@ -24,7 +24,7 @@ public sealed class TaskRuleDialog : Form
         (ScheduledActionFlags.CleanTempFiles, "تنظيف الملفات المؤقتة وسجلات الأخطاء والصور المصغرة"),
         (ScheduledActionFlags.CleanBrowserCaches, "تنظيف الملفات المؤقتة للمتصفحات (بدون حذف كلمات المرور)"),
         (ScheduledActionFlags.CleanWindowsUpdateCache, "تنظيف بقايا تحديثات ويندوز القديمة"),
-        (ScheduledActionFlags.EmptyRecycleBin, "تفريغ سلة المحذوفات نهائياً"),
+        (ScheduledActionFlags.EmptyRecycleBin, "تفريغ سلة المحذوفات (حذف نهائي لا يمكن التراجع عنه)"),
         (ScheduledActionFlags.OptimizeRamLight, "تحسين الرام السريع والآمن"),
         (ScheduledActionFlags.OptimizeRamDeep, "تحسين الرام العميق (متقدم)"),
         (ScheduledActionFlags.OptimizeDrives, "تحسين سرعة الأقراص تلقائياً"),

@@ -422,9 +422,14 @@ public sealed class StoragePanel : UserControl, INavigableSection
         PopulateCategoriesList();
 
         var summary = $"اكتمل التنظيف: تم تحرير {ByteSizeFormatter.Format(res.FreedBytes)} وحذف {res.DeletedFilesCount} ملف (تم تخطي {res.SkippedFilesCount} ملف قيد الاستخدام).";
+        bool cleanSucceeded = res.Warnings.Count == 0;
+        if (!cleanSucceeded)
+        {
+            summary += $" | ملاحظات: {string.Join("؛ ", res.Warnings)}";
+        }
         _scanTotalLabel.Text = summary;
-        _logger.Append("يدوي", "تنظيف التخزين", true, summary);
-        _statusCallback(summary, false);
+        _logger.Append("يدوي", "تنظيف التخزين", cleanSucceeded, summary);
+        _statusCallback(summary, !cleanSucceeded);
     }
 
     private void SelectSafeOnly()

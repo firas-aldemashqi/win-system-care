@@ -89,7 +89,7 @@ public sealed class MainForm : Form
         _dashboardPanel = new DashboardPanel(_ramService, _storageService, _maintenanceService, _logger, _settings, SetStatusAndAnnounce);
         _storagePanel = new StoragePanel(_storageService, _settings, _settingsStore, _logger, SetStatusAndAnnounce);
         _ramPanel = new RamPanel(_ramService, _settings, _settingsStore, _logger, SetStatusAndAnnounce);
-        _bloatwarePanel = new BloatwarePanel(_bloatwareService, _win32AppsService, _startupService, _settings, _settingsStore, _logger, SetStatusAndAnnounce);
+        _bloatwarePanel = new BloatwarePanel(_bloatwareService, _win32AppsService, _startupService, _restorePointService, _settings, _settingsStore, _logger, SetStatusAndAnnounce);
         _systemHealthPanel = new SystemHealthPanel(_maintenanceService, _healthService, _restorePointService, _logger, SetStatusAndAnnounce);
         _settingsPanel = new SettingsSchedulerPanel(
             _settings,

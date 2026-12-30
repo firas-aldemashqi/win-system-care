@@ -9,6 +9,7 @@ internal static class Program
     private static int Main(string[] args)
     {
         var arabicCulture = new CultureInfo("ar-SA");
+        arabicCulture.DateTimeFormat.Calendar = new GregorianCalendar();
         CultureInfo.DefaultThreadCurrentCulture = arabicCulture;
         CultureInfo.DefaultThreadCurrentUICulture = arabicCulture;
 
