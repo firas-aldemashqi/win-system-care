@@ -36,6 +36,9 @@ public static class NvdaHelper
             }
         }
 
+        if (!host.IsHandleCreated)
+            return;
+
         if (host.InvokeRequired)
             host.BeginInvoke((Action)Raise);
         else

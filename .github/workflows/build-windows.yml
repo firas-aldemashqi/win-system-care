@@ -66,6 +66,16 @@ jobs:
           Copy-Item publish/standalone/WinSystemCare.exe release-assets/WinSystemCare.exe
           Copy-Item publish/light/WinSystemCare.exe release-assets/WinSystemCare-Light.exe
 
+          # فحص تشغيلي حقيقي على ويندوز لبناء النافذة الرئيسية وجميع اللوحات دون أي استثناء عند بدء التشغيل
+          & publish/installed/WinSystemCare.exe --self-test-ui
+          if ($LASTEXITCODE -ne 0) {
+            throw "UI startup self-test failed for installed build (exit code $LASTEXITCODE)."
+          }
+          & publish/light/WinSystemCare.exe --self-test-ui
+          if ($LASTEXITCODE -ne 0) {
+            throw "UI startup self-test failed for light build (exit code $LASTEXITCODE)."
+          }
+
           # 4. بناء المثبّت الرسمي العربي عبر Inno Setup 6
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {

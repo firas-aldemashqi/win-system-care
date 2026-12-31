@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using WinSystemCare.Core.Services;
 
 namespace WinSystemCare.App;
@@ -13,76 +14,148 @@ internal static class Program
         CultureInfo.DefaultThreadCurrentCulture = arabicCulture;
         CultureInfo.DefaultThreadCurrentUICulture = arabicCulture;
 
-        var settingsStore = new SettingsStore();
-        var settingsLoadResult = settingsStore.LoadWithDiagnostics();
-        var settings = settingsLoadResult.Settings;
-        var logger = new ExecutionLogger();
-        if (settingsLoadResult.HasError && !string.IsNullOrWhiteSpace(settingsLoadResult.WarningMessageAr))
-        {
-            logger.Append("الإعدادات", "تحميل ملف الإعدادات", false, settingsLoadResult.WarningMessageAr);
-        }
+        bool isSelfTestUi = args.Any(a => a.Equals("--self-test-ui", StringComparison.OrdinalIgnoreCase));
 
-        var storageService = new StorageService();
-        var ramService = new RamService();
-        var restorePointService = new RestorePointService();
-        var bloatwareService = new BloatwareService(restorePointService);
-        var win32AppsService = new Win32AppsService(restorePointService);
-        var startupService = new StartupService();
-        var maintenanceService = new SystemMaintenanceService();
-        var healthService = new HardwareHealthService();
-        var schedulerService = new SchedulerService(settingsStore, logger, storageService, ramService);
-        var updateService = new UpdateService();
-        var rollbackService = new RollbackService();
-        var diagnosticService = new DiagnosticReportService();
-        var sessionTrackerService = new SessionChangeTrackerService(settingsStore.DataDirectory);
-        var dellBiosService = new DellBiosService();
-
-        // وضع التنفيذ الصامت بالخلفية عند الاستدعاء من Windows Task Scheduler
-        int runTaskIdx = Array.FindIndex(args, a => a.Equals("--run-task", StringComparison.OrdinalIgnoreCase));
-        if (runTaskIdx >= 0 && runTaskIdx + 1 < args.Length)
+        try
         {
-            var ruleId = args[runTaskIdx + 1];
-            var rule = settings.ScheduledRules.FirstOrDefault(r => r.Id.Equals(ruleId, StringComparison.OrdinalIgnoreCase));
-            if (rule == null)
+            var settingsStore = new SettingsStore();
+            var settingsLoadResult = settingsStore.LoadWithDiagnostics();
+            var settings = settingsLoadResult.Settings;
+            var logger = new ExecutionLogger();
+            if (settingsLoadResult.HasError && !string.IsNullOrWhiteSpace(settingsLoadResult.WarningMessageAr))
             {
-                logger.Append("المجدول التلقائي", "تشغيل مهمة مجدولة", false, $"لم يتم العثور على المهمة ذات المعرّف ({ruleId}).");
-                return 1;
+                logger.Append("الإعدادات", "تحميل ملف الإعدادات", false, settingsLoadResult.WarningMessageAr);
             }
 
-            if (!rule.IsEnabled)
+            var storageService = new StorageService();
+            var ramService = new RamService();
+            var restorePointService = new RestorePointService();
+            var bloatwareService = new BloatwareService(restorePointService);
+            var win32AppsService = new Win32AppsService(restorePointService);
+            var startupService = new StartupService();
+            var maintenanceService = new SystemMaintenanceService();
+            var healthService = new HardwareHealthService();
+            var schedulerService = new SchedulerService(settingsStore, logger, storageService, ramService);
+            var updateService = new UpdateService();
+            var rollbackService = new RollbackService();
+            var diagnosticService = new DiagnosticReportService();
+            var sessionTrackerService = new SessionChangeTrackerService(settingsStore.DataDirectory);
+            var dellBiosService = new DellBiosService();
+
+            // وضع التنفيذ الصامت بالخلفية عند الاستدعاء من Windows Task Scheduler
+            int runTaskIdx = Array.FindIndex(args, a => a.Equals("--run-task", StringComparison.OrdinalIgnoreCase));
+            if (runTaskIdx >= 0 && runTaskIdx + 1 < args.Length)
             {
-                logger.Append("المجدول التلقائي", $"تخطي مهمة متوقفة: {rule.Name}", true, "المهمة معطلة حالياً.");
+                var ruleId = args[runTaskIdx + 1];
+                var rule = settings.ScheduledRules.FirstOrDefault(r => r.Id.Equals(ruleId, StringComparison.OrdinalIgnoreCase));
+                if (rule == null)
+                {
+                    logger.Append("المجدول التلقائي", "تشغيل مهمة مجدولة", false, $"لم يتم العثور على المهمة ذات المعرّف ({ruleId}).");
+                    return 1;
+                }
+
+                if (!rule.IsEnabled)
+                {
+                    logger.Append("المجدول التلقائي", $"تخطي مهمة متوقفة: {rule.Name}", true, "المهمة معطلة حالياً.");
+                    return 0;
+                }
+
+                var outcome = schedulerService.ExecuteRuleAsync(rule, settings, source: "مجدول ويندوز التلقائي").GetAwaiter().GetResult();
+                return outcome.Success ? 0 : 1;
+            }
+
+            bool startMinimized = args.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
+
+            ApplicationConfiguration.Initialize();
+
+            if (!isSelfTestUi)
+            {
+                Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+                Application.ThreadException += (_, exArgs) =>
+                    ReportFatalOrUiException(settingsStore.DataDirectory, exArgs.Exception, isStartup: false);
+                AppDomain.CurrentDomain.UnhandledException += (_, exArgs) =>
+                {
+                    if (exArgs.ExceptionObject is Exception ex)
+                        ReportFatalOrUiException(settingsStore.DataDirectory, ex, isStartup: false);
+                };
+            }
+
+            using var mainForm = new MainForm(
+                settingsStore,
+                settings,
+                logger,
+                storageService,
+                ramService,
+                bloatwareService,
+                win32AppsService,
+                startupService,
+                maintenanceService,
+                healthService,
+                restorePointService,
+                schedulerService,
+                updateService,
+                rollbackService,
+                diagnosticService,
+                sessionTrackerService,
+                dellBiosService,
+                startMinimized,
+                settingsLoadResult.HasError ? settingsLoadResult.WarningMessageAr : null);
+
+            if (isSelfTestUi)
+            {
+                // اختبار بناء النافذة الرئيسية وجميع اللوحات دون عرضها (للتحقق التلقائي على ويندوز)
                 return 0;
             }
 
-            var outcome = schedulerService.ExecuteRuleAsync(rule, settings, source: "مجدول ويندوز التلقائي").GetAwaiter().GetResult();
-            return outcome.Success ? 0 : 1;
+            Application.Run(mainForm);
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            var dataDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "WinSystemCare");
+
+            if (isSelfTestUi)
+            {
+                Console.Error.WriteLine(ex.ToString());
+                return 1;
+            }
+
+            ReportFatalOrUiException(dataDir, ex, isStartup: true);
+            return 1;
+        }
+    }
+
+    private static void ReportFatalOrUiException(string dataDirectory, Exception ex, bool isStartup)
+    {
+        string logPath = Path.Combine(dataDirectory, "crash.log");
+        try
+        {
+            Directory.CreateDirectory(dataDirectory);
+            var entry = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {(isStartup ? "STARTUP" : "RUNTIME")} CRASH\r\n{ex}\r\n----------------------------------------\r\n";
+            File.AppendAllText(logPath, entry, Encoding.UTF8);
+        }
+        catch
+        {
+            // تجاهل آمن إن تعذرت الكتابة
         }
 
-        bool startMinimized = args.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
-
-        ApplicationConfiguration.Initialize();
-        using var mainForm = new MainForm(
-            settingsStore,
-            settings,
-            logger,
-            storageService,
-            ramService,
-            bloatwareService,
-            win32AppsService,
-            startupService,
-            maintenanceService,
-            healthService,
-            restorePointService,
-            schedulerService,
-            updateService,
-            rollbackService,
-            diagnosticService,
-            sessionTrackerService,
-            dellBiosService,
-            startMinimized,
-            settingsLoadResult.HasError ? settingsLoadResult.WarningMessageAr : null);
-        Application.Run(mainForm);
-        return 0;
+        try
+        {
+            MessageBox.Show(
+                $"حدث خطأ غير متوقع أثناء {(isStartup ? "تشغيل" : "عمل")} أداة صيانة النظام:\r\n\r\n" +
+                $"{ex.Message}\r\n\r\n" +
+                $"تم حفظ التفاصيل الكاملة في الملف:\r\n{logPath}",
+                "خطأ في أداة صيانة النظام",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error,
+                MessageBoxDefaultButton.Button1,
+                MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);
+        }
+        catch
+        {
+            // تجاهل آمن
+        }
     }
 }

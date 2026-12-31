@@ -15,9 +15,9 @@
     <Authors>Firas Aldemashqi</Authors>
     <Copyright>Copyright (c) 2026 Firas Aldemashqi</Copyright>
     <Description>أداة صيانة شاملة لنظام ويندوز متوافقة بالكامل مع قارئ الشاشة NVDA</Description>
-    <Version>1.7.0</Version>
-    <AssemblyVersion>1.7.0.0</AssemblyVersion>
-    <FileVersion>1.7.0.0</FileVersion>
+    <Version>1.7.1</Version>
+    <AssemblyVersion>1.7.1.0</AssemblyVersion>
+    <FileVersion>1.7.1.0</FileVersion>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
   </PropertyGroup>
 

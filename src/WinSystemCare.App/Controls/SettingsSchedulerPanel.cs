@@ -36,6 +36,7 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
     private readonly NumericUpDown _numAutoRamThreshold;
     private readonly NumericUpDown _numAutoRamCooldown;
     private GlobalHotkeySpec? _lastSuggestedHotkey;
+    private bool _isLoadingGeneralSettings;
 
     // سجل التنفيذ
     private readonly Label _logSummaryLabel;
@@ -210,14 +211,23 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
         optionsList.Items.Add("البحث التلقائي عن التحديثات عند كل تشغيل للأداة", false);
         optionsList.ItemCheck += (_, e) =>
         {
+            if (_isLoadingGeneralSettings)
+                return;
+
             bool willEnable = e.NewValue == CheckState.Checked;
             if (e.Index == 4)
             {
-                BeginInvoke(() => UpdateAutoRamInputsEnabled(willEnable));
+                if (IsHandleCreated)
+                    BeginInvoke(() => UpdateAutoRamInputsEnabled(willEnable));
+                else
+                    UpdateAutoRamInputsEnabled(willEnable);
             }
             else if (e.Index == 6)
             {
-                BeginInvoke(() => UpdateHotkeyInputsEnabled(willEnable));
+                if (IsHandleCreated)
+                    BeginInvoke(() => UpdateHotkeyInputsEnabled(willEnable));
+                else
+                    UpdateHotkeyInputsEnabled(willEnable);
             }
         };
         optionsGroup.Controls.Add(optionsList);
@@ -426,30 +436,38 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
 
     private void LoadGeneralSettingsIntoControls()
     {
-        _generalOptionsList.SetItemChecked(0, _settings.MinimizeToTrayOnClose);
-        _generalOptionsList.SetItemChecked(1, _settings.StartWithWindows);
-        _generalOptionsList.SetItemChecked(2, _settings.CreateRestorePointBeforeChanges);
-        _generalOptionsList.SetItemChecked(3, _settings.DeletePersonalFilesToRecycleBin);
-        _generalOptionsList.SetItemChecked(4, _settings.AutoRamOptimizeEnabled);
-        _generalOptionsList.SetItemChecked(5, _settings.AutoRamNotifyViaScreenReader);
-        _generalOptionsList.SetItemChecked(6, _settings.GlobalRamHotkeyEnabled);
-        _generalOptionsList.SetItemChecked(7, _settings.CheckForUpdatesOnStartup);
-
-        var spec = GlobalHotkeyHelper.FromSettings(_settings);
-        _chkHotkeyCtrl.Checked = spec.Ctrl;
-        _chkHotkeyAlt.Checked = spec.Alt;
-        _chkHotkeyShift.Checked = spec.Shift;
-        _cmbHotkeyKey.SelectedItem = spec.Key;
-        if (_cmbHotkeyKey.SelectedIndex < 0 && _cmbHotkeyKey.Items.Count > 0)
+        _isLoadingGeneralSettings = true;
+        try
         {
-            _cmbHotkeyKey.SelectedIndex = 0;
-        }
-        UpdateHotkeyInputsEnabled(_settings.GlobalRamHotkeyEnabled);
-        RefreshHotkeyStatus();
+            _generalOptionsList.SetItemChecked(0, _settings.MinimizeToTrayOnClose);
+            _generalOptionsList.SetItemChecked(1, _settings.StartWithWindows);
+            _generalOptionsList.SetItemChecked(2, _settings.CreateRestorePointBeforeChanges);
+            _generalOptionsList.SetItemChecked(3, _settings.DeletePersonalFilesToRecycleBin);
+            _generalOptionsList.SetItemChecked(4, _settings.AutoRamOptimizeEnabled);
+            _generalOptionsList.SetItemChecked(5, _settings.AutoRamNotifyViaScreenReader);
+            _generalOptionsList.SetItemChecked(6, _settings.GlobalRamHotkeyEnabled);
+            _generalOptionsList.SetItemChecked(7, _settings.CheckForUpdatesOnStartup);
 
-        _numAutoRamThreshold.Value = Math.Clamp(_settings.AutoRamThresholdPercent, 50, 95);
-        _numAutoRamCooldown.Value = Math.Clamp(_settings.AutoRamCooldownMinutes, 5, 240);
-        UpdateAutoRamInputsEnabled(_settings.AutoRamOptimizeEnabled);
+            var spec = GlobalHotkeyHelper.FromSettings(_settings);
+            _chkHotkeyCtrl.Checked = spec.Ctrl;
+            _chkHotkeyAlt.Checked = spec.Alt;
+            _chkHotkeyShift.Checked = spec.Shift;
+            _cmbHotkeyKey.SelectedItem = spec.Key;
+            if (_cmbHotkeyKey.SelectedIndex < 0 && _cmbHotkeyKey.Items.Count > 0)
+            {
+                _cmbHotkeyKey.SelectedIndex = 0;
+            }
+            UpdateHotkeyInputsEnabled(_settings.GlobalRamHotkeyEnabled);
+            RefreshHotkeyStatus();
+
+            _numAutoRamThreshold.Value = Math.Clamp(_settings.AutoRamThresholdPercent, 50, 95);
+            _numAutoRamCooldown.Value = Math.Clamp(_settings.AutoRamCooldownMinutes, 5, 240);
+            UpdateAutoRamInputsEnabled(_settings.AutoRamOptimizeEnabled);
+        }
+        finally
+        {
+            _isLoadingGeneralSettings = false;
+        }
     }
 
     public void RefreshHotkeyStatus()

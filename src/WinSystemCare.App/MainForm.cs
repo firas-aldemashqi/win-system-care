@@ -694,8 +694,12 @@ public sealed class MainForm : Form
 
     private void SetStatusAndAnnounce(string message, bool urgent)
     {
+        if (IsDisposed || !IsHandleCreated)
+            return;
+
         void Update()
         {
+            if (IsDisposed) return;
             _statusLabel.Text = message;
             NvdaHelper.Announce(this, message, urgent);
         }
