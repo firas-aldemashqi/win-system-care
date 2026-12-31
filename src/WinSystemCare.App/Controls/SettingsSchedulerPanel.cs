@@ -821,6 +821,8 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
             _settings.ServiceBackups.AddRange(imported.ServiceBackups);
             _settings.DisabledStartupBackups.Clear();
             _settings.DisabledStartupBackups.AddRange(imported.DisabledStartupBackups);
+            _settings.RollbackJournal.Clear();
+            _settings.RollbackJournal.AddRange(imported.RollbackJournal);
 
             var hotkeyRes = _onGlobalHotkeyChanged?.Invoke();
             UpdateHotkeyStatusDisplay(hotkeyRes);

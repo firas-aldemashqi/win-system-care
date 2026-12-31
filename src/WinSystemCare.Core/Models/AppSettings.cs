@@ -33,4 +33,7 @@ public sealed class AppSettings
     // النسخ الاحتياطي لحالات الخدمات الأصلية وبرامج بدء التشغيل المعطلة
     public List<ServiceBackupEntry> ServiceBackups { get; set; } = [];
     public List<DisabledStartupBackup> DisabledStartupBackups { get; set; } = [];
+
+    // دفتر الرجوع الشامل للعمليات القابلة للتراجع فقط (الحذف النهائي لا يدخل الدفتر)
+    public List<RollbackEntry> RollbackJournal { get; set; } = [];
 }

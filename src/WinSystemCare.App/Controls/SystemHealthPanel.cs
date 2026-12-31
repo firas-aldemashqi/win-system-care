@@ -1,3 +1,5 @@
+using System.Reflection;
+using System.Text;
 using WinSystemCare.App.Accessibility;
 using WinSystemCare.App.Dialogs;
 using WinSystemCare.Core.Models;
@@ -10,15 +12,24 @@ public sealed class SystemHealthPanel : UserControl, INavigableSection
     private readonly SystemMaintenanceService _maintenanceService;
     private readonly HardwareHealthService _healthService;
     private readonly RestorePointService _restorePointService;
+    private readonly StorageService _storageService;
+    private readonly BloatwareService _bloatwareService;
+    private readonly StartupService _startupService;
+    private readonly RollbackService _rollbackService;
+    private readonly DiagnosticReportService _diagnosticService;
+    private readonly SessionChangeTrackerService _sessionTrackerService;
+    private readonly AppSettings _settings;
+    private readonly SettingsStore _settingsStore;
     private readonly ExecutionLogger _logger;
     private readonly Action<string, bool> _statusCallback;
     private readonly SettingsHubPanel _hub;
 
-    // صفحة الإصلاح والشبكة
+    // 1. صفحة الإصلاح والشبكة
     private readonly ListView _repairToolsList;
     private readonly TextBox _repairOutputBox;
 
-    // صفحة صحة الجهاز والطاقة
+    // 2. صفحة صحة الجهاز والطاقة
+    private readonly Label _disksWarningSummaryLabel;
     private readonly ListView _disksHealthList;
     private readonly TextBox _batteryReportBox;
     private readonly ComboBox _powerPlansCombo;
@@ -28,12 +39,33 @@ public sealed class SystemHealthPanel : UserControl, INavigableSection
     private bool _hibernationEnabled;
     private long _hibernationBytes;
 
-    // صفحة نقاط الاستعادة
+    // 3. صفحة التقرير التشخيصي بضغطة
+    private readonly Label _diagSummaryLabel;
+    private readonly TextBox _diagReportBox;
+    private readonly Button _btnGenerateDiag;
+    private readonly Button _btnSaveDiag;
+    private readonly Button _btnCopyDiag;
+
+    // 4. صفحة ماذا تغيّر من آخر مرة
+    private readonly Label _diffSummaryLabel;
+    private readonly ListView _diffList;
+    private readonly Button _btnCheckDiff;
+    private readonly Button _btnSaveBaseline;
+    private SystemSessionSnapshot? _lastCapturedSnapshot;
+
+    // 5. صفحة دفتر الرجوع الشامل
+    private readonly Label _rollbackSummaryLabel;
+    private readonly ListView _rollbackList;
+    private readonly Button _btnRevertLatest;
+    private readonly Button _btnRevertSelected;
+
+    // 6. صفحة نقاط الاستعادة
     private readonly Label _restoreSummaryLabel;
     private readonly ListView _restorePointsList;
     private readonly Button _btnDeleteRestorePoint;
 
     private bool _healthLoadedOnce;
+    private bool _diffLoadedOnce;
 
     public bool CanGoBack => _hub.CanGoBack;
     public bool TryGoBack() => _hub.TryGoBack();
@@ -44,12 +76,28 @@ public sealed class SystemHealthPanel : UserControl, INavigableSection
         SystemMaintenanceService maintenanceService,
         HardwareHealthService healthService,
         RestorePointService restorePointService,
+        StorageService storageService,
+        BloatwareService bloatwareService,
+        StartupService startupService,
+        RollbackService rollbackService,
+        DiagnosticReportService diagnosticService,
+        SessionChangeTrackerService sessionTrackerService,
+        AppSettings settings,
+        SettingsStore settingsStore,
         ExecutionLogger logger,
         Action<string, bool> statusCallback)
     {
         _maintenanceService = maintenanceService;
         _healthService = healthService;
         _restorePointService = restorePointService;
+        _storageService = storageService;
+        _bloatwareService = bloatwareService;
+        _startupService = startupService;
+        _rollbackService = rollbackService;
+        _diagnosticService = diagnosticService;
+        _sessionTrackerService = sessionTrackerService;
+        _settings = settings;
+        _settingsStore = settingsStore;
         _logger = logger;
         _statusCallback = statusCallback;
 
@@ -65,7 +113,16 @@ public sealed class SystemHealthPanel : UserControl, INavigableSection
         (_repairToolsList, _repairOutputBox) = BuildRepairTab(repairPanel);
 
         var hardwarePanel = new Panel { Dock = DockStyle.Fill };
-        (_disksHealthList, _batteryReportBox, _powerPlansCombo, _hibernationLabel, _btnToggleHibernation) = BuildHardwareTab(hardwarePanel);
+        (_disksWarningSummaryLabel, _disksHealthList, _batteryReportBox, _powerPlansCombo, _hibernationLabel, _btnToggleHibernation) = BuildHardwareTab(hardwarePanel);
+
+        var diagPanel = new Panel { Dock = DockStyle.Fill };
+        (_diagSummaryLabel, _diagReportBox, _btnGenerateDiag, _btnSaveDiag, _btnCopyDiag) = BuildDiagnosticReportTab(diagPanel);
+
+        var diffPanel = new Panel { Dock = DockStyle.Fill };
+        (_diffSummaryLabel, _diffList, _btnCheckDiff, _btnSaveBaseline) = BuildSessionDiffTab(diffPanel);
+
+        var rollbackPanel = new Panel { Dock = DockStyle.Fill };
+        (_rollbackSummaryLabel, _rollbackList, _btnRevertLatest, _btnRevertSelected) = BuildRollbackTab(rollbackPanel);
 
         var restorePanel = new Panel { Dock = DockStyle.Fill };
         (_restoreSummaryLabel, _restorePointsList, _btnDeleteRestorePoint) = BuildRestorePointsTab(restorePanel);
@@ -77,7 +134,7 @@ public sealed class SystemHealthPanel : UserControl, INavigableSection
 
         _hub.AddSubPage(
             "صحة الجهاز والبطارية والطاقة",
-            "فحص صحة وسلامة الأقراص، تقرير صحة البطارية المفصّل، التبديل بين خطط الطاقة، وإدارة وضع الإسبات لتوفير المساحة.",
+            "فحص صحة الأقراص مع التحذير المبكر قبل فقدان البيانات، تقرير البطارية المفصّل، خطط الطاقة، وإدارة وضع الإسبات.",
             hardwarePanel,
             async () =>
             {
@@ -87,6 +144,30 @@ public sealed class SystemHealthPanel : UserControl, INavigableSection
                     await RefreshHardwareAndPowerAsync(announce: false);
                 }
             });
+
+        _hub.AddSubPage(
+            "التقرير التشخيصي بضغطة",
+            "إنشاء ملف نصي شامل (خالٍ من أي كلمات مرور أو أسرار) لإرساله لمن يدعمك عند حدوث مشكلة.",
+            diagPanel);
+
+        _hub.AddSubPage(
+            "ماذا تغيّر من آخر مرة",
+            "مقارنة حالة الجهاز بالجلسة السابقة: المساحة الحرة، برامج بدء التشغيل الجديدة، الخدمات، وتحديثات ويندوز.",
+            diffPanel,
+            async () =>
+            {
+                if (!_diffLoadedOnce)
+                {
+                    _diffLoadedOnce = true;
+                    await RefreshSessionDiffAsync(announce: false);
+                }
+            });
+
+        _hub.AddSubPage(
+            "دفتر الرجوع الشامل",
+            "استعراض آخر التعديلات القابلة للرجوع والتراجع عن آخر عملية أو أي عملية محددة بضغطة واحدة.",
+            rollbackPanel,
+            () => { RefreshRollbackList(); return Task.CompletedTask; });
 
         _hub.AddSubPage(
             "إدارة نقاط الاستعادة",
@@ -160,25 +241,40 @@ public sealed class SystemHealthPanel : UserControl, INavigableSection
         list.Items.Add(item);
     }
 
-    private (ListView, TextBox, ComboBox, Label, Button) BuildHardwareTab(Panel tab)
+    private (Label, ListView, TextBox, ComboBox, Label, Button) BuildHardwareTab(Panel tab)
     {
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 4, ColumnCount = 1 };
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 42));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 46));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 118));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 116));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
 
-        // 1. صحة الأقراص
-        var diskGroup = new GroupBox { Text = "صحة وسلامة الأقراص", Dock = DockStyle.Fill, Padding = new Padding(6) };
-        var diskList = NvdaHelper.CreateAccessibleListView("جدول صحة الأقراص", "يعرض الحالة الصحية والنوع والحرارة ونسبة التآكل لكل قرص");
-        diskList.Columns.Add("اسم القرص", 240);
-        diskList.Columns.Add("النوع", 70);
-        diskList.Columns.Add("الحالة الصحية", 155);
-        diskList.Columns.Add("الحالة التشغيلية", 130);
-        diskList.Columns.Add("السعة", 105);
-        diskList.Columns.Add("الحرارة", 75);
-        diskList.Columns.Add("التآكل", 75);
-        diskGroup.Controls.Add(diskList);
+        // 1. صحة الأقراص مع التحذير المبكر
+        var diskGroup = new GroupBox { Text = "صحة وسلامة الأقراص (التحذير المبكر قبل فقدان البيانات)", Dock = DockStyle.Fill, Padding = new Padding(6) };
+        var diskInner = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
+        diskInner.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+        diskInner.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        var warnLabel = new Label
+        {
+            Text = "جارٍ فحص صحة الأقراص...",
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleRight,
+            AccessibleName = "ملخص التحذير المبكر للأقراص"
+        };
+
+        var diskList = NvdaHelper.CreateAccessibleListView("جدول صحة الأقراص", "يعرض الحالة الصحية والنوع والحرارة والتآكل وأي تحذير مبكر؛ القيم غير المقروءة تُذكر صراحةً كغير متاحة.");
+        diskList.Columns.Add("اسم القرص", 190);
+        diskList.Columns.Add("النوع", 115);
+        diskList.Columns.Add("الحالة الصحية", 125);
+        diskList.Columns.Add("السعة", 95);
+        diskList.Columns.Add("الحرارة", 85);
+        diskList.Columns.Add("التآكل", 85);
+        diskList.Columns.Add("التحذير المبكر", 230);
+
+        diskInner.Controls.Add(warnLabel, 0, 0);
+        diskInner.Controls.Add(diskList, 0, 1);
+        diskGroup.Controls.Add(diskInner);
 
         // 2. تقرير البطارية
         var batGroup = new GroupBox { Text = "تقرير صحة البطارية (لأجهزة اللابتوب)", Dock = DockStyle.Fill, Padding = new Padding(6) };
@@ -193,7 +289,7 @@ public sealed class SystemHealthPanel : UserControl, INavigableSection
         };
         batGroup.Controls.Add(batBox);
 
-        // 3. خطط الطاقة وملف الإسبات
+        // 3. خطط الطاقة ووضع الإسبات
         var powerGroup = new GroupBox { Text = "خطط الطاقة وإدارة وضع الإسبات", Dock = DockStyle.Fill, Padding = new Padding(8) };
         var pTable = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 3 };
         pTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130));
@@ -204,13 +300,13 @@ public sealed class SystemHealthPanel : UserControl, INavigableSection
 
         pTable.Controls.Add(new Label { Text = "خطة الطاقة:", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight }, 0, 0);
         var planCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill, AccessibleName = "خطة الطاقة النشطة في ويندوز" };
-        var btnApplyPlan = NvdaHelper.CreateAccessibleButton("تطبيق خطة الطاقة", "تفعيل خطة الطاقة المختارة في ويندوز", async (_, _) => await ApplySelectedPowerPlanAsync(), 195);
+        var btnApplyPlan = NvdaHelper.CreateAccessibleButton("تطبيق خطة الطاقة", "تفعيل خطة الطاقة المختارة في ويندوز مع حفظها في دفتر الرجوع", async (_, _) => await ApplySelectedPowerPlanAsync(), 195);
         pTable.Controls.Add(planCombo, 1, 0);
         pTable.Controls.Add(btnApplyPlan, 2, 0);
 
         pTable.Controls.Add(new Label { Text = "وضع الإسبات:", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight }, 0, 1);
         var hiberLabel = new Label { Text = "جارٍ فحص حالة وضع الإسبات...", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight, AccessibleName = "حالة وضع الإسبات" };
-        var btnHiber = NvdaHelper.CreateAccessibleButton("تعطيل / تفعيل الإسبات", "تعطيل أو تفعيل وضع الإسبات لتوفير مساحة على القرص", async (_, _) => await ToggleHibernationAsync(), 195);
+        var btnHiber = NvdaHelper.CreateAccessibleButton("تعطيل / تفعيل الإسبات", "تعطيل أو تفعيل وضع الإسبات لتوفير مساحة على القرص مع حفظ التغيير في دفتر الرجوع", async (_, _) => await ToggleHibernationAsync(), 195);
         pTable.Controls.Add(hiberLabel, 1, 1);
         pTable.Controls.Add(btnHiber, 2, 1);
         powerGroup.Controls.Add(pTable);
@@ -225,7 +321,130 @@ public sealed class SystemHealthPanel : UserControl, INavigableSection
         layout.Controls.Add(footer, 0, 3);
         tab.Controls.Add(layout);
 
-        return (diskList, batBox, planCombo, hiberLabel, btnHiber);
+        return (warnLabel, diskList, batBox, planCombo, hiberLabel, btnHiber);
+    }
+
+    private (Label, TextBox, Button, Button, Button) BuildDiagnosticReportTab(Panel tab)
+    {
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+
+        var summaryLabel = new Label
+        {
+            Text = "اضغط (إنشاء التقرير التشخيصي الآن) لتجهيز ملف نصي خالٍ تماماً من كلمات المرور والأسرار.",
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleRight,
+            AccessibleName = "حالة التقرير التشخيصي"
+        };
+
+        var reportBox = new TextBox
+        {
+            Multiline = true,
+            ReadOnly = true,
+            ScrollBars = ScrollBars.Vertical,
+            Dock = DockStyle.Fill,
+            BackColor = SystemColors.Window,
+            AccessibleName = "محتوى التقرير التشخيصي",
+            AccessibleDescription = "نص عادي يضم ملخص الأقراص والبطارية والخدمات والمجدول وتحديثات ويندوز والأجهزة التي بها مشاكل دون أي أسرار",
+            Text = "اضغط على زر (إنشاء التقرير التشخيصي الآن) بالأسفل لعرض التقرير هنا وحفظه."
+        };
+
+        var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+        var btnGen = NvdaHelper.CreateAccessibleButton("إنشاء التقرير التشخيصي الآن", "جمع بيانات التشخيص في تقرير نصي واحد خالٍ من الأسرار", async (_, _) => await GenerateDiagnosticReportAsync(), 220);
+        var btnSave = NvdaHelper.CreateAccessibleButton("حفظ كملف نصي...", "حفظ التقرير التشخيصي كملف نصي UTF-8 لإرساله للدعم", (_, _) => SaveDiagnosticReportToFile(), 165);
+        var btnCopy = NvdaHelper.CreateAccessibleButton("نسخ التقرير", "نسخ كامل نص التقرير إلى الحافظة", (_, _) => CopyDiagnosticReportToClipboard(), 135);
+        btnSave.Enabled = false;
+        btnCopy.Enabled = false;
+
+        bar.Controls.AddRange([btnGen, btnSave, btnCopy]);
+
+        layout.Controls.Add(summaryLabel, 0, 0);
+        layout.Controls.Add(reportBox, 0, 1);
+        layout.Controls.Add(bar, 0, 2);
+        tab.Controls.Add(layout);
+
+        return (summaryLabel, reportBox, btnGen, btnSave, btnCopy);
+    }
+
+    private (Label, ListView, Button, Button) BuildSessionDiffTab(Panel tab)
+    {
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+
+        var summaryLabel = new Label
+        {
+            Text = "جارٍ مقارنة حالة الجهاز مع آخر جلسة مسجّلة...",
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleRight,
+            AccessibleName = "ملخص التغييرات منذ آخر مرة"
+        };
+
+        var list = NvdaHelper.CreateAccessibleListView(
+            "قائمة التغييرات منذ آخر مرة",
+            "يعرض الفروقات الحقيقية في المساحة الحرة وبرامج بدء التشغيل والخدمات وتحديثات ويندوز مقارنة بآخر جلسة.");
+        list.Columns.Add("الفئة", 145);
+        list.Columns.Add("العنصر", 230);
+        list.Columns.Add("ما الذي تغيّر", 480);
+
+        var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+        var btnCheck = NvdaHelper.CreateAccessibleButton("فحص التغييرات الآن", "مقارنة حالة الجهاز الحالية باللقطة السابقة المحفوظة", async (_, _) => await RefreshSessionDiffAsync(announce: true), 175);
+        var btnSave = NvdaHelper.CreateAccessibleButton("اعتماد الحالة الحالية كنقطة مقارنة", "حفظ حالة الجهاز الحالية لتكون أساس المقارنة في المرة القادمة", async (_, _) => await SaveNewDiffBaselineAsync(), 240);
+        bar.Controls.AddRange([btnCheck, btnSave]);
+
+        layout.Controls.Add(summaryLabel, 0, 0);
+        layout.Controls.Add(list, 0, 1);
+        layout.Controls.Add(bar, 0, 2);
+        tab.Controls.Add(layout);
+
+        return (summaryLabel, list, btnCheck, btnSave);
+    }
+
+    private (Label, ListView, Button, Button) BuildRollbackTab(Panel tab)
+    {
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+
+        var summaryLabel = new Label
+        {
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleRight,
+            AccessibleName = "ملخص دفتر الرجوع الشامل"
+        };
+
+        var list = NvdaHelper.CreateAccessibleListView(
+            "دفتر الرجوع الشامل",
+            "يعرض العمليات القابلة للتراجع فقط (الخدمات، بدء التشغيل، خطط الطاقة، الإسبات). الحذف النهائي لا يدخل الدفتر.");
+        list.Columns.Add("التاريخ والوقت", 145);
+        list.Columns.Add("العملية (ماذا تغيّر)", 245);
+        list.Columns.Add("كيف سيتم الرجوع", 320);
+        list.Columns.Add("الحالة", 120);
+        list.SelectedIndexChanged += (_, _) => UpdateRollbackButtons();
+
+        var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+        var btnRevertLatest = NvdaHelper.CreateAccessibleButton("التراجع عن آخر عملية", "التراجع الفوري عن أحدث تعديل قابل للرجوع في الدفتر", async (_, _) => await RevertLatestOperationAsync(), 185);
+        var btnRevertSelected = NvdaHelper.CreateAccessibleButton("التراجع عن العملية المحددة", "التراجع عن السطر المحدد في دفتر الرجوع", async (_, _) => await RevertSelectedOperationAsync(), 205);
+        var btnRefresh = NvdaHelper.CreateAccessibleButton("تحديث الدفتر", "إعادة قراءة قائمة العمليات القابلة للرجوع", (_, _) =>
+        {
+            RefreshRollbackList();
+            _statusCallback(_rollbackSummaryLabel.Text, false);
+        }, 135);
+        btnRevertLatest.Enabled = false;
+        btnRevertSelected.Enabled = false;
+
+        bar.Controls.AddRange([btnRevertLatest, btnRevertSelected, btnRefresh]);
+
+        layout.Controls.Add(summaryLabel, 0, 0);
+        layout.Controls.Add(list, 0, 1);
+        layout.Controls.Add(bar, 0, 2);
+        tab.Controls.Add(layout);
+
+        return (summaryLabel, list, btnRevertLatest, btnRevertSelected);
     }
 
     private (Label, ListView, Button) BuildRestorePointsTab(Panel tab)
@@ -268,6 +487,7 @@ public sealed class SystemHealthPanel : UserControl, INavigableSection
     {
         _healthLoadedOnce = true;
         await RefreshHardwareAndPowerAsync(announce: false);
+        RefreshRollbackList();
         await RefreshRestorePointsAsync(announce: false);
     }
 
@@ -356,13 +576,27 @@ public sealed class SystemHealthPanel : UserControl, INavigableSection
             var item = new ListViewItem(d.FriendlyName);
             item.SubItems.Add(d.MediaTypeAr);
             item.SubItems.Add(d.HealthStatusAr);
-            item.SubItems.Add(d.OperationalStatusAr);
-            item.SubItems.Add(ByteSizeFormatter.Format(d.SizeBytes));
-            item.SubItems.Add(d.TemperatureC.HasValue ? $"{d.TemperatureC}°C" : "-");
-            item.SubItems.Add(d.WearPercent.HasValue ? $"{d.WearPercent}%" : "-");
+            item.SubItems.Add(d.SizeBytes > 0 ? ByteSizeFormatter.Format(d.SizeBytes) : "غير متاح");
+            item.SubItems.Add(d.TemperatureC.HasValue ? $"{d.TemperatureC}°C" : "غير متاح");
+            item.SubItems.Add(d.WearPercent.HasValue ? $"{d.WearPercent}%" : "غير متاح");
+            item.SubItems.Add(d.HasEarlyWarning ? $"تحذير: {d.WarningReasonAr}" : "سليم — لا توجد تحذيرات");
             _disksHealthList.Items.Add(item);
         }
         _disksHealthList.EndUpdate();
+
+        var warnedDisks = disks.Where(d => d.HasEarlyWarning).ToList();
+        if (disks.Count == 0)
+        {
+            _disksWarningSummaryLabel.Text = "لم تتوفر قراءة صحة الأقراص من تعريف التخزين حالياً.";
+        }
+        else if (warnedDisks.Count > 0)
+        {
+            _disksWarningSummaryLabel.Text = $"تنبيه مبكر: يوجد {warnedDisks.Count} قرص يحمل تحذيراً — يُنصح بنسخ ملفاتك المهمة فوراً.";
+        }
+        else
+        {
+            _disksWarningSummaryLabel.Text = $"جميع الأقراص المقروءة ({disks.Count}) سليمة ولا توجد علامات فشل مبكر.";
+        }
 
         var battery = await _healthService.GetBatteryHealthAsync();
         _batteryReportBox.Text = battery.SummaryAr;
@@ -386,7 +620,7 @@ public sealed class SystemHealthPanel : UserControl, INavigableSection
         _btnToggleHibernation.Text = _hibernationEnabled ? "تعطيل الإسبات وتوفير المساحة" : "تفعيل وضع الإسبات";
 
         if (announce)
-            _statusCallback($"تم تحديث تقرير صحة الجهاز: {disks.Count} قرص.", false);
+            _statusCallback(_disksWarningSummaryLabel.Text, warnedDisks.Count > 0);
     }
 
     private async Task ApplySelectedPowerPlanAsync()
@@ -397,9 +631,24 @@ public sealed class SystemHealthPanel : UserControl, INavigableSection
             return;
         }
 
+        var previousActive = _powerPlans.FirstOrDefault(p => p.IsActive);
         var plan = _powerPlans[_powerPlansCombo.SelectedIndex];
         var res = await _healthService.SetActivePowerPlanAsync(plan);
         _logger.Append("الطاقة", $"تغيير خطة الطاقة: {plan.Name}", res.Success, res.MessageAr);
+
+        if (res.Success && previousActive != null && !previousActive.Guid.Equals(plan.Guid, StringComparison.OrdinalIgnoreCase))
+        {
+            _rollbackService.Record(_settings, _settingsStore, new RollbackEntry
+            {
+                Kind = RollbackKind.PowerPlan,
+                TitleAr = $"تغيير خطة الطاقة إلى ({plan.Name})",
+                RestoreDescriptionAr = $"العودة إلى خطة الطاقة السابقة ({previousActive.Name})",
+                TargetKey = previousActive.Guid,
+                PreviousValue = previousActive.Name
+            });
+            RefreshRollbackList();
+        }
+
         if (res.Success)
             await RefreshHardwareAndPowerAsync(announce: false);
         _statusCallback(res.MessageAr, !res.Success);
@@ -407,6 +656,7 @@ public sealed class SystemHealthPanel : UserControl, INavigableSection
 
     private async Task ToggleHibernationAsync()
     {
+        bool previousEnabled = _hibernationEnabled;
         bool targetEnable = !_hibernationEnabled;
         var title = targetEnable ? "تأكيد تفعيل وضع الإسبات" : "تأكيد تعطيل وضع الإسبات وتوفير المساحة";
         var msg = targetEnable
@@ -418,7 +668,228 @@ public sealed class SystemHealthPanel : UserControl, INavigableSection
 
         var res = await _healthService.SetHibernationAsync(targetEnable);
         _logger.Append("الطاقة", targetEnable ? "تفعيل الإسبات" : "تعطيل وضع الإسبات", res.Success, res.MessageAr);
+
+        if (res.Success)
+        {
+            _rollbackService.Record(_settings, _settingsStore, new RollbackEntry
+            {
+                Kind = RollbackKind.Hibernation,
+                TitleAr = targetEnable ? "تفعيل وضع الإسبات" : "تعطيل وضع الإسبات",
+                RestoreDescriptionAr = previousEnabled ? "إعادة تفعيل وضع الإسبات" : "إعادة تعطيل وضع الإسبات",
+                TargetKey = "hibernation",
+                PreviousValue = previousEnabled ? "on" : "off"
+            });
+            RefreshRollbackList();
+        }
+
         await RefreshHardwareAndPowerAsync(announce: false);
+        _statusCallback(res.MessageAr, !res.Success);
+    }
+
+    private async Task GenerateDiagnosticReportAsync()
+    {
+        _btnGenerateDiag.Enabled = false;
+        _diagSummaryLabel.Text = "جارٍ تجميع بيانات التقرير التشخيصي...";
+        _statusCallback("جارٍ إنشاء التقرير التشخيصي الشامل...", false);
+
+        try
+        {
+            var rawVer = Assembly.GetExecutingAssembly().GetName().Version ?? new Version(1, 5, 0);
+            var appVer = UpdateService.FormatVersion(new Version(rawVer.Major, rawVer.Minor, Math.Max(0, rawVer.Build)));
+
+            var reportText = await _diagnosticService.BuildReportAsync(
+                _storageService, _healthService, _settings, appVer);
+
+            _diagReportBox.Text = reportText;
+            _btnSaveDiag.Enabled = true;
+            _btnCopyDiag.Enabled = true;
+            _diagSummaryLabel.Text = $"تم إنشاء التقرير التشخيصي بنجاح ({DateTime.Now:HH:mm:ss}) — خالٍ من أي كلمات مرور أو أسرار.";
+            _logger.Append("التشخيص", "إنشاء تقرير تشخيصي", true, "تم توليد التقرير التشخيصي بنجاح.");
+            _statusCallback("اكتمل إنشاء التقرير التشخيصي. يمكنك قراءته الآن أو حفظه كملف نصي.", false);
+        }
+        catch (Exception ex)
+        {
+            _diagSummaryLabel.Text = $"تعذر إنشاء التقرير التشخيصي: {ex.Message}";
+            _statusCallback(_diagSummaryLabel.Text, true);
+        }
+        finally
+        {
+            _btnGenerateDiag.Enabled = true;
+        }
+    }
+
+    private void SaveDiagnosticReportToFile()
+    {
+        if (string.IsNullOrWhiteSpace(_diagReportBox.Text))
+            return;
+
+        using var dlg = new SaveFileDialog
+        {
+            Title = "حفظ التقرير التشخيصي",
+            Filter = "ملف نصي UTF-8 (*.txt)|*.txt",
+            FileName = $"WinSystemCare-Diagnostic-{DateTime.Now:yyyy-MM-dd-HHmm}.txt"
+        };
+
+        if (dlg.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        try
+        {
+            File.WriteAllText(dlg.FileName, _diagReportBox.Text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+            _statusCallback($"تم حفظ التقرير التشخيصي في: {dlg.FileName}", false);
+        }
+        catch (Exception ex)
+        {
+            _statusCallback($"تعذر حفظ ملف التقرير: {ex.Message}", true);
+        }
+    }
+
+    private void CopyDiagnosticReportToClipboard()
+    {
+        if (string.IsNullOrWhiteSpace(_diagReportBox.Text))
+            return;
+
+        try
+        {
+            Clipboard.SetText(_diagReportBox.Text);
+            _statusCallback("تم نسخ التقرير التشخيصي إلى الحافظة بنجاح.", false);
+        }
+        catch (Exception ex)
+        {
+            _statusCallback($"تعذر نسخ التقرير: {ex.Message}", true);
+        }
+    }
+
+    private async Task RefreshSessionDiffAsync(bool announce)
+    {
+        _btnCheckDiff.Enabled = false;
+        _btnSaveBaseline.Enabled = false;
+        _diffSummaryLabel.Text = "جارٍ فحص حالة الجهاز ومقارنتها بآخر جلسة...";
+
+        try
+        {
+            var previous = _sessionTrackerService.LoadPreviousSnapshot();
+            var current = await _sessionTrackerService.CaptureCurrentSnapshotAsync(
+                _storageService, _startupService, _bloatwareService, _diagnosticService, _settings);
+            _lastCapturedSnapshot = current;
+
+            var diff = SessionChangeTrackerService.CompareSnapshots(previous, current);
+
+            // في أول تشغيل فقط نحفظ اللقطة الأولى تلقائياً لتكون أساس المقارنة في المرة القادمة
+            if (!diff.HasPreviousSnapshot)
+            {
+                _sessionTrackerService.SaveSnapshot(current);
+            }
+
+            _diffList.BeginUpdate();
+            _diffList.Items.Clear();
+            foreach (var ch in diff.Changes)
+            {
+                var item = new ListViewItem(ch.CategoryAr);
+                item.SubItems.Add(ch.ItemName);
+                item.SubItems.Add(ch.ChangeSummaryAr);
+                _diffList.Items.Add(item);
+            }
+            _diffList.EndUpdate();
+
+            _diffSummaryLabel.Text = diff.SummaryAr;
+            if (announce)
+                _statusCallback(diff.SummaryAr, false);
+        }
+        catch (Exception ex)
+        {
+            _diffSummaryLabel.Text = $"تعذرت مقارنة الجلسة: {ex.Message}";
+            if (announce) _statusCallback(_diffSummaryLabel.Text, true);
+        }
+        finally
+        {
+            _btnCheckDiff.Enabled = true;
+            _btnSaveBaseline.Enabled = true;
+        }
+    }
+
+    private async Task SaveNewDiffBaselineAsync()
+    {
+        _btnSaveBaseline.Enabled = false;
+        try
+        {
+            var snap = _lastCapturedSnapshot ?? await _sessionTrackerService.CaptureCurrentSnapshotAsync(
+                _storageService, _startupService, _bloatwareService, _diagnosticService, _settings);
+            _sessionTrackerService.SaveSnapshot(snap);
+            _diffList.Items.Clear();
+            _diffSummaryLabel.Text = $"تم اعتماد الحالة الحالية ({snap.CapturedAt:yyyy-MM-dd HH:mm}) كنقطة مقارنة جديدة.";
+            _statusCallback(_diffSummaryLabel.Text, false);
+        }
+        finally
+        {
+            _btnSaveBaseline.Enabled = true;
+        }
+    }
+
+    public void RefreshRollbackList()
+    {
+        var entries = _settings.RollbackJournal;
+        _rollbackList.BeginUpdate();
+        _rollbackList.Items.Clear();
+        foreach (var e in entries)
+        {
+            var item = new ListViewItem(e.Timestamp.ToString("yyyy-MM-dd HH:mm")) { Tag = e };
+            item.SubItems.Add(e.TitleAr);
+            item.SubItems.Add(e.RestoreDescriptionAr);
+            item.SubItems.Add(e.IsReverted ? "تم التراجع" : "قابل للرجوع");
+            _rollbackList.Items.Add(item);
+        }
+        _rollbackList.EndUpdate();
+
+        int revertible = entries.Count(e => !e.IsReverted);
+        _rollbackSummaryLabel.Text = entries.Count == 0
+            ? "دفتر الرجوع فارغ حالياً — ستُسجّل هنا كل عملية قابلة للرجوع تلقائياً (الحذف النهائي لا يدخل الدفتر)."
+            : $"إجمالي العمليات في الدفتر: {entries.Count} (القابلة للرجوع حالياً: {revertible}).";
+
+        UpdateRollbackButtons();
+    }
+
+    private void UpdateRollbackButtons()
+    {
+        _btnRevertLatest.Enabled = _rollbackService.GetLatestRevertible(_settings) != null;
+        var selected = _rollbackList.SelectedItems.Count > 0 ? _rollbackList.SelectedItems[0].Tag as RollbackEntry : null;
+        _btnRevertSelected.Enabled = selected != null && !selected.IsReverted;
+    }
+
+    private async Task RevertLatestOperationAsync()
+    {
+        var latest = _rollbackService.GetLatestRevertible(_settings);
+        if (latest == null)
+        {
+            _statusCallback("لا توجد عمليات قابلة للرجوع حالياً.", true);
+            return;
+        }
+
+        await RevertEntryWithConfirmationAsync(latest);
+    }
+
+    private async Task RevertSelectedOperationAsync()
+    {
+        if (_rollbackList.SelectedItems.Count == 0 || _rollbackList.SelectedItems[0].Tag is not RollbackEntry entry)
+            return;
+
+        await RevertEntryWithConfirmationAsync(entry);
+    }
+
+    private async Task RevertEntryWithConfirmationAsync(RollbackEntry entry)
+    {
+        if (!SafetyConfirmDialog.Confirm(this, "تأكيد التراجع عن العملية",
+            $"العملية: {entry.TitleAr}{Environment.NewLine}التاريخ: {entry.Timestamp:yyyy-MM-dd HH:mm}{Environment.NewLine}إجراء الرجوع: {entry.RestoreDescriptionAr}{Environment.NewLine}{Environment.NewLine}هل تريد التراجع عن هذه العملية الآن؟",
+            "نعم، تنفيذ التراجع"))
+            return;
+
+        _statusCallback($"جارٍ التراجع عن ({entry.TitleAr})...", false);
+        var res = await _rollbackService.RevertEntryAsync(
+            entry, _settings, _settingsStore, _bloatwareService, _startupService, _healthService, _logger);
+
+        RefreshRollbackList();
+        if (entry.Kind is RollbackKind.PowerPlan or RollbackKind.Hibernation)
+            await RefreshHardwareAndPowerAsync(announce: false);
         _statusCallback(res.MessageAr, !res.Success);
     }
 
@@ -430,7 +901,7 @@ public sealed class SystemHealthPanel : UserControl, INavigableSection
         foreach (var rp in points)
         {
             var item = new ListViewItem(rp.SequenceNumber.ToString()) { Tag = rp };
-            item.SubItems.Add(rp.CreatedAt == default ? "-" : rp.CreatedAt.ToString("yyyy-MM-dd HH:mm"));
+            item.SubItems.Add(rp.CreatedAt == default ? "غير متاح" : rp.CreatedAt.ToString("yyyy-MM-dd HH:mm"));
             item.SubItems.Add(rp.Description);
             item.SubItems.Add(rp.RestorePointTypeAr);
             _restorePointsList.Items.Add(item);

@@ -15,9 +15,20 @@ public sealed class HardwareHealthService
             return items;
 
         const string script = """
+            $smartFailCount = 0
+            try {
+                $smartRows = @(Get-CimInstance -Namespace root\wmi -ClassName MSStorageDriver_FailurePredictStatus -ErrorAction SilentlyContinue)
+                $smartFailCount = ($smartRows | Where-Object { $_.PredictFailure -eq $true }).Count
+            } catch {}
+
             Get-PhysicalDisk | ForEach-Object {
                 $rel = $null
                 try { $rel = $_ | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue } catch {}
+                $uncorr = 0
+                if ($rel) {
+                    if ($null -ne $rel.ReadErrorsUncorrected) { $uncorr += [int64]$rel.ReadErrorsUncorrected }
+                    if ($null -ne $rel.WriteErrorsUncorrected) { $uncorr += [int64]$rel.WriteErrorsUncorrected }
+                }
                 [PSCustomObject]@{
                     FriendlyName = [string]$_.FriendlyName
                     MediaType = [string]$_.MediaType
@@ -26,6 +37,8 @@ public sealed class HardwareHealthService
                     Size = [int64]$_.Size
                     Temperature = if ($rel -and $rel.Temperature -gt 0) { [int]$rel.Temperature } else { -1 }
                     Wear = if ($rel -and $null -ne $rel.Wear) { [int]$rel.Wear } else { -1 }
+                    UncorrectedErrors = $uncorr
+                    AnyPredictFailure = ($smartFailCount -gt 0)
                 }
             } | ConvertTo-Json -Compress
             """;
@@ -49,23 +62,62 @@ public sealed class HardwareHealthService
                 long size = el.TryGetProperty("Size", out var s) && s.TryGetInt64(out var sv) ? sv : 0;
                 int temp = el.TryGetProperty("Temperature", out var t) && t.TryGetInt32(out var tv) ? tv : -1;
                 int wear = el.TryGetProperty("Wear", out var w) && w.TryGetInt32(out var wv) ? wv : -1;
+                long uncorr = el.TryGetProperty("UncorrectedErrors", out var u) && u.TryGetInt64(out var uv) ? uv : 0;
+                bool predictFail = el.TryGetProperty("AnyPredictFailure", out var pf) && pf.ValueKind == JsonValueKind.True;
+
+                int? tempVal = temp > 0 ? temp : null;
+                int? wearVal = wear >= 0 ? wear : null;
+                var warningReason = EvaluateDiskEarlyWarning(health, tempVal, wearVal, predictFail, uncorr);
 
                 items.Add(new DiskHealthItem
                 {
                     FriendlyName = name,
-                    MediaTypeAr = media.Contains("SSD", StringComparison.OrdinalIgnoreCase) ? "SSD" :
-                                  media.Contains("HDD", StringComparison.OrdinalIgnoreCase) ? "HDD" : media,
+                    MediaTypeAr = media.Contains("SSD", StringComparison.OrdinalIgnoreCase) ? "قرص سريع (SSD)" :
+                                  media.Contains("HDD", StringComparison.OrdinalIgnoreCase) ? "قرص صلب قياسي" :
+                                  string.IsNullOrWhiteSpace(media) ? "غير محدد" : media,
                     HealthStatusAr = TranslateHealthAr(health),
                     OperationalStatusAr = TranslateOperationalAr(op),
                     SizeBytes = size,
-                    TemperatureC = temp > 0 ? temp : null,
-                    WearPercent = wear >= 0 ? wear : null
+                    TemperatureC = tempVal,
+                    WearPercent = wearVal,
+                    PredictFailure = predictFail,
+                    UncorrectedErrors = uncorr,
+                    WarningReasonAr = warningReason
                 });
             }
         }
         catch { }
 
         return items;
+    }
+
+    public static string EvaluateDiskEarlyWarning(
+        string rawHealthStatus,
+        int? temperatureC,
+        int? wearPercent,
+        bool predictFailure,
+        long uncorrectedErrors)
+    {
+        var reasons = new List<string>();
+
+        if (predictFailure)
+            reasons.Add("أبلغ القرص عن احتمال فشل وشيك — انسخ ملفاتك المهمة فوراً");
+
+        if (rawHealthStatus.Equals("Unhealthy", StringComparison.OrdinalIgnoreCase))
+            reasons.Add("الحالة الصحية للقرص غير سليمة — يُنصح بالنسخ الاحتياطي فوراً");
+        else if (rawHealthStatus.Equals("Warning", StringComparison.OrdinalIgnoreCase))
+            reasons.Add("القرص في حالة تحذير ويحتاج مراقبة ونسخاً احتياطياً");
+
+        if (uncorrectedErrors > 0)
+            reasons.Add($"تم رصد {uncorrectedErrors} خطأ قراءة أو كتابة غير مصحّح");
+
+        if (wearPercent.HasValue && wearPercent.Value >= 85)
+            reasons.Add($"نسبة تآكل القرص مرتفعة ({wearPercent.Value}%) واقترب من نهاية عمره الافتراضي");
+
+        if (temperatureC.HasValue && temperatureC.Value >= 55)
+            reasons.Add($"حرارة القرص مرتفعة ({temperatureC.Value}°C) — راجع التهوية");
+
+        return string.Join("؛ ", reasons);
     }
 
     public async Task<BatteryHealthReport> GetBatteryHealthAsync(CancellationToken cancellationToken = default)
@@ -198,8 +250,10 @@ public sealed class HardwareHealthService
 
         if (design > 0 && full > 0)
         {
-            lines.Add($"السعة الأصلية: {design:N0} mWh | السعة الفعلية الحالية: {full:N0} mWh");
-            lines.Add($"صحة البطارية: {report.HealthPercent:0.0}% (نسبة التآكل: {report.WearPercent:0.0}%)");
+            lines.Add($"السعة التصميمية الأصلية: {design:N0} mWh | سعة الشحن الكامل الحالية: {full:N0} mWh");
+            lines.Add($"صحة البطارية: {report.HealthPercent:0.0}% (نسبة التدهور: {report.WearPercent:0.0}%)");
+            if (report.WearPercent >= 40)
+                lines.Add("تنبيه مبكر: نسبة تدهور البطارية مرتفعة وقد تلاحظ قِصَر مدة التشغيل أو حاجة لاستبدالها قريباً.");
         }
         else
         {

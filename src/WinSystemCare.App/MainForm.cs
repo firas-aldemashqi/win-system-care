@@ -24,6 +24,9 @@ public sealed class MainForm : Form
     private readonly RestorePointService _restorePointService;
     private readonly SchedulerService _schedulerService;
     private readonly UpdateService _updateService;
+    private readonly RollbackService _rollbackService;
+    private readonly DiagnosticReportService _diagnosticService;
+    private readonly SessionChangeTrackerService _sessionTrackerService;
 
     private readonly ListBox _navList;
     private readonly Panel _contentHost;
@@ -64,6 +67,9 @@ public sealed class MainForm : Form
         RestorePointService restorePointService,
         SchedulerService schedulerService,
         UpdateService updateService,
+        RollbackService rollbackService,
+        DiagnosticReportService diagnosticService,
+        SessionChangeTrackerService sessionTrackerService,
         bool startMinimized = false,
         string? startupSettingsWarningAr = null)
     {
@@ -80,6 +86,9 @@ public sealed class MainForm : Form
         _restorePointService = restorePointService;
         _schedulerService = schedulerService;
         _updateService = updateService;
+        _rollbackService = rollbackService;
+        _diagnosticService = diagnosticService;
+        _sessionTrackerService = sessionTrackerService;
         _startupSettingsWarningAr = startupSettingsWarningAr;
 
         var initialSpec = GlobalHotkeyHelper.FromSettings(_settings);
@@ -113,8 +122,21 @@ public sealed class MainForm : Form
             getHotkeyStatus: () => _hotkeyStatus);
         _storagePanel = new StoragePanel(_storageService, _settings, _settingsStore, _logger, SetStatusAndAnnounce);
         _ramPanel = new RamPanel(_ramService, _settings, _settingsStore, _logger, SetStatusAndAnnounce);
-        _bloatwarePanel = new BloatwarePanel(_bloatwareService, _win32AppsService, _startupService, _restorePointService, _settings, _settingsStore, _logger, SetStatusAndAnnounce);
-        _systemHealthPanel = new SystemHealthPanel(_maintenanceService, _healthService, _restorePointService, _logger, SetStatusAndAnnounce);
+        _bloatwarePanel = new BloatwarePanel(_bloatwareService, _win32AppsService, _startupService, _restorePointService, _rollbackService, _settings, _settingsStore, _logger, SetStatusAndAnnounce);
+        _systemHealthPanel = new SystemHealthPanel(
+            _maintenanceService,
+            _healthService,
+            _restorePointService,
+            _storageService,
+            _bloatwareService,
+            _startupService,
+            _rollbackService,
+            _diagnosticService,
+            _sessionTrackerService,
+            _settings,
+            _settingsStore,
+            _logger,
+            SetStatusAndAnnounce);
         _settingsPanel = new SettingsSchedulerPanel(
             _settings,
             _settingsStore,

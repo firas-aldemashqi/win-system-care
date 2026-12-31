@@ -40,6 +40,8 @@ public sealed class StartupEntryItem
     public bool IsEnabled { get; set; } = true;
     public SafetyLevel Safety { get; init; }
     public string SafetyReasonAr { get; init; } = string.Empty;
+    public int? ImpactDelayMs { get; set; }
+    public string ImpactAr { get; set; } = "غير مقاس من ويندوز";
     public bool CanModify => Safety != SafetyLevel.Protected;
 }
 
@@ -62,6 +64,10 @@ public sealed class DiskHealthItem
     public long SizeBytes { get; init; }
     public int? TemperatureC { get; init; }
     public int? WearPercent { get; init; }
+    public bool PredictFailure { get; init; }
+    public long UncorrectedErrors { get; init; }
+    public string WarningReasonAr { get; init; } = string.Empty;
+    public bool HasEarlyWarning => !string.IsNullOrWhiteSpace(WarningReasonAr);
 }
 
 public sealed class BatteryHealthReport

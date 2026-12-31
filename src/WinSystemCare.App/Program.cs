@@ -32,6 +32,9 @@ internal static class Program
         var healthService = new HardwareHealthService();
         var schedulerService = new SchedulerService(settingsStore, logger, storageService, ramService);
         var updateService = new UpdateService();
+        var rollbackService = new RollbackService();
+        var diagnosticService = new DiagnosticReportService();
+        var sessionTrackerService = new SessionChangeTrackerService(settingsStore.DataDirectory);
 
         // وضع التنفيذ الصامت بالخلفية عند الاستدعاء من Windows Task Scheduler
         int runTaskIdx = Array.FindIndex(args, a => a.Equals("--run-task", StringComparison.OrdinalIgnoreCase));
@@ -72,6 +75,9 @@ internal static class Program
             restorePointService,
             schedulerService,
             updateService,
+            rollbackService,
+            diagnosticService,
+            sessionTrackerService,
             startMinimized,
             settingsLoadResult.HasError ? settingsLoadResult.WarningMessageAr : null);
         Application.Run(mainForm);

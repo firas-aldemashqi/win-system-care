@@ -12,6 +12,7 @@ public sealed class BloatwarePanel : UserControl, INavigableSection
     private readonly Win32AppsService _win32AppsService;
     private readonly StartupService _startupService;
     private readonly RestorePointService _restorePointService;
+    private readonly RollbackService _rollbackService;
     private readonly AppSettings _settings;
     private readonly SettingsStore _settingsStore;
     private readonly ExecutionLogger _logger;
@@ -45,6 +46,7 @@ public sealed class BloatwarePanel : UserControl, INavigableSection
 
     // 4. برامج بدء التشغيل (Startup Manager)
     private readonly ComboBox _startupFilterCombo;
+    private readonly Label _startupImpactLabel;
     private readonly ListView _startupList;
     private readonly Button _btnDisableStartup;
     private readonly Button _btnEnableStartup;
@@ -61,6 +63,7 @@ public sealed class BloatwarePanel : UserControl, INavigableSection
         Win32AppsService win32AppsService,
         StartupService startupService,
         RestorePointService restorePointService,
+        RollbackService rollbackService,
         AppSettings settings,
         SettingsStore settingsStore,
         ExecutionLogger logger,
@@ -70,6 +73,7 @@ public sealed class BloatwarePanel : UserControl, INavigableSection
         _win32AppsService = win32AppsService;
         _startupService = startupService;
         _restorePointService = restorePointService;
+        _rollbackService = rollbackService;
         _settings = settings;
         _settingsStore = settingsStore;
         _logger = logger;
@@ -93,7 +97,7 @@ public sealed class BloatwarePanel : UserControl, INavigableSection
         (_serviceFilterCombo, _servicesList, _btnDisableService, _btnManualService, _btnRestoreService) = BuildServicesTab(servicesPanel);
 
         var startupPanel = new Panel { Dock = DockStyle.Fill };
-        (_startupFilterCombo, _startupList, _btnDisableStartup, _btnEnableStartup) = BuildStartupTab(startupPanel);
+        (_startupFilterCombo, _startupImpactLabel, _startupList, _btnDisableStartup, _btnEnableStartup) = BuildStartupTab(startupPanel);
 
         _hub.AddSubPage(
             "تطبيقات ويندوز والمتجر",
@@ -319,10 +323,11 @@ public sealed class BloatwarePanel : UserControl, INavigableSection
         return (filterCombo, list, btnDisable, btnManual, btnRestore);
     }
 
-    private (ComboBox, ListView, Button, Button) BuildStartupTab(Panel tab)
+    private (ComboBox, Label, ListView, Button, Button) BuildStartupTab(Panel tab)
     {
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 4, ColumnCount = 1 };
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
 
@@ -333,16 +338,25 @@ public sealed class BloatwarePanel : UserControl, INavigableSection
         filterCombo.SelectedIndex = 0;
         filterCombo.SelectedIndexChanged += async (_, _) => await LoadStartupEntriesAsync(announce: false);
         top.Controls.Add(filterCombo);
-        top.Controls.Add(NvdaHelper.CreateAccessibleButton("تحديث القائمة", "إعادة قراءة برامج بدء التشغيل", async (_, _) => await LoadStartupEntriesAsync(announce: true), 140));
+        top.Controls.Add(NvdaHelper.CreateAccessibleButton("تحديث القائمة", "إعادة قراءة برامج بدء التشغيل وبيانات أثر الإقلاع", async (_, _) => await LoadStartupEntriesAsync(announce: true), 140));
+
+        var impactLabel = new Label
+        {
+            Text = "جارٍ قراءة برامج بدء التشغيل وبيانات أثر الإقلاع من ويندوز...",
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleRight,
+            AccessibleName = "حالة قياس أثر بدء التشغيل"
+        };
 
         var list = NvdaHelper.CreateAccessibleListView(
             "قائمة برامج بدء التشغيل",
-            "يعرض البرامج التي تقلع تلقائياً مع ويندوز. يمكنك تعطيلها بأمان وإعادة تفعيلها لاحقاً؛ NVDA والأمان والصوت محمية تلقائياً.");
-        list.Columns.Add("اسم البرنامج", 185);
-        list.Columns.Add("الحالة", 85);
-        list.Columns.Add("مستوى الأمان", 110);
-        list.Columns.Add("المصدر", 165);
-        list.Columns.Add("المسار / الأمر", 320);
+            "يعرض البرامج التي تفتح مع ويندوز مع أثرها الحقيقي على سرعة الإقلاع إن توفر من ويندوز. NVDA والأمان والصوت محمية تلقائياً.");
+        list.Columns.Add("اسم البرنامج", 175);
+        list.Columns.Add("الحالة", 80);
+        list.Columns.Add("أثر بدء التشغيل", 155);
+        list.Columns.Add("مستوى الأمان", 105);
+        list.Columns.Add("المصدر", 150);
+        list.Columns.Add("المسار / الأمر", 260);
         list.SelectedIndexChanged += (_, _) => UpdateStartupButtons();
 
         var menu = new ContextMenuStrip { RightToLeft = RightToLeft.Yes };
@@ -352,18 +366,19 @@ public sealed class BloatwarePanel : UserControl, INavigableSection
         list.ContextMenuStrip = menu;
 
         var bottom = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
-        var btnDisable = NvdaHelper.CreateAccessibleButton("تعطيل من بدء التشغيل", "إيقاف إقلاع البرنامج تلقائياً مع ويندوز مع حفظ نسخة للاستعادة", async (_, _) => await DisableSelectedStartupAsync(), 190);
+        var btnDisable = NvdaHelper.CreateAccessibleButton("تعطيل من بدء التشغيل", "إيقاف إقلاع البرنامج تلقائياً مع ويندوز مع حفظه في دفتر الرجوع", async (_, _) => await DisableSelectedStartupAsync(), 190);
         var btnEnable = NvdaHelper.CreateAccessibleButton("إعادة تفعيل", "إعادة تشغيل البرنامج مع بدء ويندوز من النسخة الاحتياطية", async (_, _) => await EnableSelectedStartupAsync(), 135);
         btnDisable.Enabled = false;
         btnEnable.Enabled = false;
         bottom.Controls.AddRange([btnDisable, btnEnable]);
 
         layout.Controls.Add(top, 0, 0);
-        layout.Controls.Add(list, 0, 1);
-        layout.Controls.Add(bottom, 0, 2);
+        layout.Controls.Add(impactLabel, 0, 1);
+        layout.Controls.Add(list, 0, 2);
+        layout.Controls.Add(bottom, 0, 3);
         tab.Controls.Add(layout);
 
-        return (filterCombo, list, btnDisable, btnEnable);
+        return (filterCombo, impactLabel, list, btnDisable, btnEnable);
     }
 
     public async Task RefreshAllAsync()
@@ -647,6 +662,18 @@ public sealed class BloatwarePanel : UserControl, INavigableSection
             svc, targetStartType, confirmedCaution: true, _settings, _settingsStore,
             createRestorePoint: false);
 
+        if (res.Success)
+        {
+            _rollbackService.Record(_settings, _settingsStore, new RollbackEntry
+            {
+                Kind = RollbackKind.WindowsService,
+                TitleAr = $"{actionNameAr}: {svc.DisplayName} ({svc.ServiceName})",
+                RestoreDescriptionAr = $"استعادة الخدمة إلى حالتها السابقة ({svc.StartType})",
+                TargetKey = svc.ServiceName,
+                PreviousValue = svc.StartType
+            });
+        }
+
         _logger.Append("يدوي", $"تعديل خدمة: {svc.ServiceName}", res.Success, res.MessageAr);
         await LoadServicesAsync(announce: false);
         _statusCallback(res.MessageAr, !res.Success);
@@ -667,7 +694,7 @@ public sealed class BloatwarePanel : UserControl, INavigableSection
     private async Task LoadStartupEntriesAsync(bool announce)
     {
         bool includeProtected = _startupFilterCombo.SelectedIndex == 0;
-        _statusCallback("جارٍ قراءة برامج بدء التشغيل...", false);
+        _statusCallback("جارٍ قراءة برامج بدء التشغيل وبيانات أثر الإقلاع...", false);
         _startupEntries = await _startupService.GetStartupEntriesAsync(_settings, includeProtected);
 
         _startupList.BeginUpdate();
@@ -676,6 +703,7 @@ public sealed class BloatwarePanel : UserControl, INavigableSection
         {
             var item = new ListViewItem(entry.Name) { Tag = entry };
             item.SubItems.Add(entry.IsEnabled ? "مفعّل" : "معطّل");
+            item.SubItems.Add(entry.ImpactAr);
             item.SubItems.Add(entry.Safety.ToArabicLabel());
             item.SubItems.Add(entry.SourceAr);
             item.SubItems.Add(entry.Command);
@@ -684,7 +712,12 @@ public sealed class BloatwarePanel : UserControl, INavigableSection
         _startupList.EndUpdate();
         UpdateStartupButtons();
 
-        if (announce) _statusCallback($"تم تحميل {_startupEntries.Count} عنصر في بدء التشغيل.", false);
+        int measuredCount = _startupEntries.Count(e => e.ImpactDelayMs.HasValue);
+        _startupImpactLabel.Text = measuredCount > 0
+            ? $"بيانات أثر الإقلاع من ويندوز متاحة لـ {measuredCount} برنامج (مرتّبة من الأثقل للأخف في الأعلى)."
+            : "بيانات أثر بدء التشغيل غير متاحة حالياً من ويندوز لهذه العناصر (تُعرض بترتيبها العادي دون تخمين).";
+
+        if (announce) _statusCallback($"تم تحميل {_startupEntries.Count} عنصر في بدء التشغيل. {_startupImpactLabel.Text}", false);
     }
 
     private void UpdateStartupButtons()
@@ -722,6 +755,18 @@ public sealed class BloatwarePanel : UserControl, INavigableSection
         }
 
         var res = await _startupService.DisableEntryAsync(entry, confirmedCaution: confirmed, _settings, _settingsStore);
+        if (res.Success)
+        {
+            _rollbackService.Record(_settings, _settingsStore, new RollbackEntry
+            {
+                Kind = RollbackKind.StartupEntry,
+                TitleAr = $"تعطيل برنامج بدء التشغيل: {entry.Name}",
+                RestoreDescriptionAr = $"إعادة تفعيل ({entry.Name}) في بدء التشغيل",
+                TargetKey = entry.Id,
+                PreviousValue = entry.Name
+            });
+        }
+
         _logger.Append("بدء التشغيل", $"تعطيل: {entry.Name}", res.Success, res.MessageAr);
         await LoadStartupEntriesAsync(announce: false);
         _statusCallback(res.MessageAr, !res.Success);
