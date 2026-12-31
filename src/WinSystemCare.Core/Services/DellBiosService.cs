@@ -599,8 +599,8 @@ public sealed class DellBiosService
             // 6. بناء قائمة الخيارات الحية مرتبة حسب ترتيب شاشة البايوس
             var options = BuildLiveOptions(parsedPairs, setupPwdStatus, sysPwdStatus, hddPwdStatus, discoveredFromHelp);
 
-            // 7. تجهيز القيم المتاحة للقوائم المنسدلة لكل خيار مسبقاً وحفظها في الذاكرة المؤقتة
-            await PreloadAllSupportedValuesAsync(cctkExePath, options, progress, cancellationToken);
+            // 7. تجهيز القيم المتاحة للقوائم المنسدلة فوراً من الفهرس والقيم الثنائية والمدى الرقمي (دون 120 استدعاء بطيء لـ HAPI)
+            PopulateKnownSupportedValues(options);
 
             var scanTime = DateTimeOffset.UtcNow;
             return new DellBiosScanResult
@@ -633,14 +633,12 @@ public sealed class DellBiosService
         }
     }
 
-    private async Task PreloadAllSupportedValuesAsync(
-        string cctkExePath,
-        List<DellBiosLiveOption> options,
-        IProgress<DellBiosScanProgress>? progress,
-        CancellationToken cancellationToken)
+    /// <summary>
+    /// يجهّز القيم المنسدلة فوراً لكل خيار معروف في الفهرس أو ذي مدى رقمي أو قيمة ثنائية (Enable/Disable, Keep/Clear, Yes/No).
+    /// الخيارات النادرة غير المفهرسة فقط تُستعلم عند الوقوف عليها ثم تُحفظ في الذاكرة المؤقتة، مما يختصر وقت التحميل من 10 دقائق إلى ~10 ثوانٍ.
+    /// </summary>
+    public static void PopulateKnownSupportedValues(List<DellBiosLiveOption> options)
     {
-        var needHelpQuery = new List<DellBiosLiveOption>();
-
         foreach (var opt in options)
         {
             if (opt.IsReadOnly || opt.ValueKind == DellBiosValueKind.Password || opt.ValueKind == DellBiosValueKind.FreeText)
@@ -666,40 +664,13 @@ public sealed class DellBiosService
                 continue;
             }
 
-            needHelpQuery.Add(opt);
+            var inferred = InferFallbackValues(opt.CurrentValue, opt.Metadata);
+            if (inferred.Count >= 2)
+            {
+                opt.SupportedValues = inferred;
+                opt.IsSupportedValuesLoaded = true;
+            }
         }
-
-        if (needHelpQuery.Count == 0)
-            return;
-
-        int total = needHelpQuery.Count;
-        int done = 0;
-        using var gate = new SemaphoreSlim(4, 4);
-
-        var tasks = needHelpQuery.Select(async opt =>
-        {
-            await gate.WaitAsync(cancellationToken);
-            try
-            {
-                await LoadOptionHelpAsync(cctkExePath, opt, cancellationToken);
-                int current = Interlocked.Increment(ref done);
-                if (current == 1 || current == total || current % 10 == 0)
-                {
-                    progress?.Report(new DellBiosScanProgress
-                    {
-                        StageAr = $"جاري تجهيز القيم المتاحة للقوائم المنسدلة ({current} من {total})...",
-                        Completed = current,
-                        Total = total
-                    });
-                }
-            }
-            finally
-            {
-                gate.Release();
-            }
-        });
-
-        await Task.WhenAll(tasks);
     }
 
     private static async Task<(bool IsSupported, bool IsSet, string StatusAr)> QueryPasswordStateAsync(

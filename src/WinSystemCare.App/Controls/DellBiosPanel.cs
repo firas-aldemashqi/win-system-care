@@ -850,6 +850,8 @@ public sealed class DellBiosPanel : UserControl, INavigableSection
             {
                 detailsBox.Text = $"جاري قراءة القيم المدعومة للخيار ({opt.TitleAr}) من بايوس جهازك...";
                 await _biosService.LoadOptionHelpAsync(_cctkExePath, opt);
+                if (_lastScan != null && _lastScan.Success)
+                    DellBiosService.SaveScanCache(_settingsStore.DataDirectory, _lastScan);
                 if (!ReferenceEquals(selectedOption, opt))
                     return; // المستخدم انتقل لخيار آخر
             }
