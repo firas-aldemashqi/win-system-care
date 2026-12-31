@@ -360,7 +360,8 @@ public sealed class AboutPanel : UserControl, INavigableSection
 
     private string GetEditionLabelAr() => _installMode switch
     {
-        AppInstallMode.InstalledSetup => "النسخة المثبّتة الرسمية",
+        AppInstallMode.InstalledSetup => "النسخة المثبّتة الكاملة",
+        AppInstallMode.InstalledSetupLight => "النسخة المثبّتة الخفيفة",
         AppInstallMode.PortableLight => "النسخة المحمولة الخفيفة",
         _ => "النسخة المحمولة المستقلة"
     };

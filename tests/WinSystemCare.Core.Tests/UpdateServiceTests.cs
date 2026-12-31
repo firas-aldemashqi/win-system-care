@@ -8,31 +8,36 @@ public sealed class UpdateServiceTests
 {
     private const string SampleReleaseJson = """
         {
-          "tag_name": "v1.7.0",
-          "name": "أداة صيانة النظام v1.7.0",
-          "body": "- مثبّت ويندوز رسمي عربي\n- تنظيف أوامر PowerShell",
-          "published_at": "2026-12-31T12:00:00Z",
-          "html_url": "https://github.com/firas-aldemashqi/win-system-care/releases/tag/v1.7.0",
+          "tag_name": "v1.7.2",
+          "name": "أداة صيانة النظام v1.7.2",
+          "body": "- مثبّت رسمي خفيف WinSystemCare-Light-Setup.exe\n- كل نسخة تحدّث نفسها تلقائياً",
+          "published_at": "2026-12-31T13:50:00Z",
+          "html_url": "https://github.com/firas-aldemashqi/win-system-care/releases/tag/v1.7.2",
           "assets": [
             {
+              "name": "WinSystemCare-Light-Setup.exe",
+              "size": 1500000,
+              "browser_download_url": "https://github.com/firas-aldemashqi/win-system-care/releases/download/v1.7.2/WinSystemCare-Light-Setup.exe"
+            },
+            {
               "name": "WinSystemCare-Setup.exe",
-              "size": 34000000,
-              "browser_download_url": "https://github.com/firas-aldemashqi/win-system-care/releases/download/v1.7.0/WinSystemCare-Setup.exe"
+              "size": 51000000,
+              "browser_download_url": "https://github.com/firas-aldemashqi/win-system-care/releases/download/v1.7.2/WinSystemCare-Setup.exe"
             },
             {
               "name": "WinSystemCare.exe",
-              "size": 71000000,
-              "browser_download_url": "https://github.com/firas-aldemashqi/win-system-care/releases/download/v1.7.0/WinSystemCare.exe"
+              "size": 162000000,
+              "browser_download_url": "https://github.com/firas-aldemashqi/win-system-care/releases/download/v1.7.2/WinSystemCare.exe"
             },
             {
               "name": "WinSystemCare-Light.exe",
-              "size": 580000,
-              "browser_download_url": "https://github.com/firas-aldemashqi/win-system-care/releases/download/v1.7.0/WinSystemCare-Light.exe"
+              "size": 920000,
+              "browser_download_url": "https://github.com/firas-aldemashqi/win-system-care/releases/download/v1.7.2/WinSystemCare-Light.exe"
             },
             {
               "name": "SHA256SUMS.txt",
-              "size": 250,
-              "browser_download_url": "https://github.com/firas-aldemashqi/win-system-care/releases/download/v1.7.0/SHA256SUMS.txt"
+              "size": 267,
+              "browser_download_url": "https://github.com/firas-aldemashqi/win-system-care/releases/download/v1.7.2/SHA256SUMS.txt"
             }
           ]
         }
@@ -45,17 +50,17 @@ public sealed class UpdateServiceTests
 
         Assert.True(result.Success);
         Assert.True(result.IsUpdateAvailable);
-        Assert.Equal("v1.7.0", result.LatestTag);
+        Assert.Equal("v1.7.2", result.LatestTag);
         Assert.Equal("WinSystemCare.exe", result.AssetFileName);
         Assert.EndsWith("/WinSystemCare.exe", result.AssetDownloadUrl);
         Assert.NotNull(result.ChecksumFileUrl);
-        Assert.Contains("مثبّت ويندوز رسمي عربي", result.ReleaseNotes);
+        Assert.Contains("مثبّت رسمي خفيف", result.ReleaseNotes);
     }
 
     [Fact]
-    public void ParseLatestReleaseJson_MatchesSetupAssetWhenInstalled()
+    public void ParseLatestReleaseJson_MatchesFullSetupAssetWhenInstalledFull()
     {
-        var result = UpdateService.ParseLatestReleaseJson(SampleReleaseJson, new Version(1, 6, 0), AppInstallMode.InstalledSetup);
+        var result = UpdateService.ParseLatestReleaseJson(SampleReleaseJson, new Version(1, 7, 1), AppInstallMode.InstalledSetup);
 
         Assert.True(result.Success);
         Assert.True(result.IsUpdateAvailable);
@@ -64,7 +69,18 @@ public sealed class UpdateServiceTests
     }
 
     [Fact]
-    public void ParseLatestReleaseJson_MatchesLightEditionAssetWhenRunningLight()
+    public void ParseLatestReleaseJson_MatchesLightSetupAssetWhenInstalledLight()
+    {
+        var result = UpdateService.ParseLatestReleaseJson(SampleReleaseJson, new Version(1, 7, 1), AppInstallMode.InstalledSetupLight);
+
+        Assert.True(result.Success);
+        Assert.True(result.IsUpdateAvailable);
+        Assert.Equal("WinSystemCare-Light-Setup.exe", result.AssetFileName);
+        Assert.EndsWith("/WinSystemCare-Light-Setup.exe", result.AssetDownloadUrl);
+    }
+
+    [Fact]
+    public void ParseLatestReleaseJson_MatchesLightEditionAssetWhenRunningPortableLight()
     {
         var result = UpdateService.ParseLatestReleaseJson(SampleReleaseJson, new Version(1, 4, 0), isLightEdition: true);
 
@@ -77,11 +93,11 @@ public sealed class UpdateServiceTests
     [Fact]
     public void ParseLatestReleaseJson_ReportsUpToDateWhenSameOrNewer()
     {
-        var same = UpdateService.ParseLatestReleaseJson(SampleReleaseJson, new Version(1, 7, 0), isLightEdition: false);
+        var same = UpdateService.ParseLatestReleaseJson(SampleReleaseJson, new Version(1, 7, 2), AppInstallMode.InstalledSetupLight);
         Assert.True(same.Success);
         Assert.False(same.IsUpdateAvailable);
 
-        var newer = UpdateService.ParseLatestReleaseJson(SampleReleaseJson, new Version(1, 8, 0), isLightEdition: false);
+        var newer = UpdateService.ParseLatestReleaseJson(SampleReleaseJson, new Version(1, 8, 0), AppInstallMode.InstalledSetup);
         Assert.True(newer.Success);
         Assert.False(newer.IsUpdateAvailable);
     }
@@ -90,35 +106,44 @@ public sealed class UpdateServiceTests
     public void ParseSha256ForFile_ExtractsExactHashForTargetAsset()
     {
         const string sums = """
+            3333333344444444555555556666666677777777888888889999999900000000  WinSystemCare-Light-Setup.exe
             2222222233333333444444445555555566666666777777778888888899999999  WinSystemCare-Setup.exe
             ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789  WinSystemCare.exe
-            1111111122222222333333334444444455555555666666667777777788888888  WinSystemCare-Light.exe
             """;
 
+        Assert.Equal("3333333344444444555555556666666677777777888888889999999900000000", UpdateService.ParseSha256ForFile(sums, "WinSystemCare-Light-Setup.exe"));
         Assert.Equal("2222222233333333444444445555555566666666777777778888888899999999", UpdateService.ParseSha256ForFile(sums, "WinSystemCare-Setup.exe"));
         Assert.Equal("ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789", UpdateService.ParseSha256ForFile(sums, "WinSystemCare.exe"));
-        Assert.Equal("1111111122222222333333334444444455555555666666667777777788888888", UpdateService.ParseSha256ForFile(sums, "WinSystemCare-Light.exe"));
     }
 
     [Fact]
-    public void DetectInstallMode_DistinguishesInstalledVsPortableLight()
+    public void DetectInstallMode_DistinguishesFullSetupLightSetupAndPortableLight()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"wsc_install_mode_{Guid.NewGuid():N}");
-        var installedDir = Path.Combine(tempRoot, "Installed");
+        var fullDir = Path.Combine(tempRoot, "InstalledFull");
+        var lightSetupDir = Path.Combine(tempRoot, "InstalledLight");
         var portableLightDir = Path.Combine(tempRoot, "PortableLight");
-        Directory.CreateDirectory(installedDir);
+        Directory.CreateDirectory(fullDir);
+        Directory.CreateDirectory(lightSetupDir);
         Directory.CreateDirectory(portableLightDir);
 
         try
         {
-            var installedExe = Path.Combine(installedDir, "WinSystemCare.exe");
-            File.WriteAllBytes(installedExe, new byte[1024]);
-            File.WriteAllBytes(Path.Combine(installedDir, "unins000.exe"), new byte[128]);
-            Assert.Equal(AppInstallMode.InstalledSetup, UpdateService.DetectInstallMode(installedExe));
+            var fullExe = Path.Combine(fullDir, "WinSystemCare.exe");
+            File.WriteAllBytes(fullExe, new byte[1024]);
+            File.WriteAllBytes(Path.Combine(fullDir, "unins000.exe"), new byte[128]);
+            File.WriteAllText(Path.Combine(fullDir, "edition.txt"), "full");
+            Assert.Equal(AppInstallMode.InstalledSetup, UpdateService.DetectInstallMode(fullExe));
 
-            var lightExe = Path.Combine(portableLightDir, "WinSystemCare-Light.exe");
-            File.WriteAllBytes(lightExe, new byte[1024]);
-            Assert.Equal(AppInstallMode.PortableLight, UpdateService.DetectInstallMode(lightExe));
+            var lightSetupExe = Path.Combine(lightSetupDir, "WinSystemCare.exe");
+            File.WriteAllBytes(lightSetupExe, new byte[1024]);
+            File.WriteAllBytes(Path.Combine(lightSetupDir, "unins000.exe"), new byte[128]);
+            File.WriteAllText(Path.Combine(lightSetupDir, "edition.txt"), "light");
+            Assert.Equal(AppInstallMode.InstalledSetupLight, UpdateService.DetectInstallMode(lightSetupExe));
+
+            var portableLightExe = Path.Combine(portableLightDir, "WinSystemCare-Light.exe");
+            File.WriteAllBytes(portableLightExe, new byte[1024]);
+            Assert.Equal(AppInstallMode.PortableLight, UpdateService.DetectInstallMode(portableLightExe));
         }
         finally
         {

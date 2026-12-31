@@ -1,8 +1,9 @@
 ﻿; ملف إعداد المثبّت الرسمي لأداة صيانة النظام (Inno Setup 6)
+; يدعم كلاً من المثبّت الرسمي الكامل (WinSystemCare-Setup) والمثبّت الرسمي الخفيف (WinSystemCare-Light-Setup)
 ; واجهة عربية أصلية (RTL) متوافقة بالكامل مع قارئ الشاشة NVDA
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.7.0"
+  #define MyAppVersion "1.7.2"
 #endif
 
 #ifndef PublishDir
@@ -13,15 +14,23 @@
   #define OutputDir "..\release-assets"
 #endif
 
+#ifndef OutputBaseName
+  #define OutputBaseName "WinSystemCare-Setup"
+#endif
+
+#ifndef EditionSuffixAr
+  #define EditionSuffixAr ""
+#endif
+
 #ifndef ArabicIslFile
   #define ArabicIslFile "Arabic.isl"
 #endif
 
 [Setup]
 AppId={{A8E9423B-5C3D-4B21-9A77-28C4197D6E10}
-AppName=أداة صيانة النظام
+AppName=أداة صيانة النظام{#EditionSuffixAr}
 AppVersion={#MyAppVersion}
-AppVerName=أداة صيانة النظام {#MyAppVersion}
+AppVerName=أداة صيانة النظام{#EditionSuffixAr} {#MyAppVersion}
 AppPublisher=Firas Aldemashqi
 AppPublisherURL=https://github.com/firas-aldemashqi/win-system-care
 AppSupportURL=https://github.com/firas-aldemashqi/win-system-care/issues
@@ -33,7 +42,7 @@ PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutputDir}
-OutputBaseFilename=WinSystemCare-Setup
+OutputBaseFilename={#OutputBaseName}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -53,6 +62,11 @@ Name: "arabic"; MessagesFile: "{#ArabicIslFile}"
 
 [Tasks]
 Name: "desktopicon"; Description: "إنشاء اختصار على سطح المكتب"; GroupDescription: "خيارات إضافية:"
+
+[InstallDelete]
+#ifdef IsLightInstaller
+Type: files; Name: "{app}\coreclr.dll"
+#endif
 
 [Files]
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

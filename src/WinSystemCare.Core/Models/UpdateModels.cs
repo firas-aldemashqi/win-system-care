@@ -3,6 +3,7 @@ namespace WinSystemCare.Core.Models;
 public enum AppInstallMode
 {
     InstalledSetup,
+    InstalledSetupLight,
     PortableStandalone,
     PortableLight
 }

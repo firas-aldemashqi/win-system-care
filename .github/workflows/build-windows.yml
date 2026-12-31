@@ -34,20 +34,29 @@ jobs:
       - name: Run unit tests
         run: dotnet test WinSystemCare.sln -c Release --no-build --verbosity normal
 
-      - name: Publish Installer, Portable Standalone, and Light Windows x64 builds
+      - name: Publish Full Setup, Light Setup, and Portable Windows x64 builds
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force -Path release-assets | Out-Null
 
-          # 1. النسخة الرسمية غير المضغوطة للمثبّت (تُثبّت في Program Files كبرنامج ويندوز قياسي)
+          # 1. النسخة الرسمية الكاملة غير المضغوطة للمثبّت (مع .NET 8)
           dotnet publish src/WinSystemCare.App/WinSystemCare.App.csproj `
             -c Release -r win-x64 --self-contained true `
             -p:PublishSingleFile=false `
             -p:DebugType=none -p:DebugSymbols=false `
             -o publish/installed
+          "full" | Set-Content -Path publish/installed/edition.txt -Encoding ASCII
 
-          # 2. النسخة المحمولة المستقلة (بدون ضغط الملف الواحد لتقليل إنذارات مضادات الفيروسات)
+          # 2. النسخة الرسمية الخفيفة غير المضغوطة للمثبّت (تتطلب .NET 8 Desktop Runtime)
+          dotnet publish src/WinSystemCare.App/WinSystemCare.App.csproj `
+            -c Release -r win-x64 -p:SelfContained=false `
+            -p:PublishSingleFile=false `
+            -p:DebugType=none -p:DebugSymbols=false `
+            -o publish/installed-light
+          "light" | Set-Content -Path publish/installed-light/edition.txt -Encoding ASCII
+
+          # 3. النسخة المحمولة المستقلة الكاملة (تعمل بدون تثبيت)
           dotnet publish src/WinSystemCare.App/WinSystemCare.App.csproj `
             -c Release -r win-x64 --self-contained true `
             -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=false `
@@ -55,28 +64,19 @@ jobs:
             -p:DebugType=none -p:DebugSymbols=false `
             -o publish/standalone
 
-          # 3. النسخة المحمولة الخفيفة (تتطلب .NET 8 Desktop Runtime)
-          dotnet publish src/WinSystemCare.App/WinSystemCare.App.csproj `
-            -c Release -r win-x64 -p:SelfContained=false `
-            -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=false `
-            -p:IncludeNativeLibrariesForSelfExtract=false `
-            -p:DebugType=none -p:DebugSymbols=false `
-            -o publish/light
-
           Copy-Item publish/standalone/WinSystemCare.exe release-assets/WinSystemCare.exe
-          Copy-Item publish/light/WinSystemCare.exe release-assets/WinSystemCare-Light.exe
 
-          # فحص تشغيلي حقيقي على ويندوز لبناء النافذة الرئيسية وجميع اللوحات دون أي استثناء عند بدء التشغيل
+          # فحص تشغيلي حقيقي على ويندوز لبناء النافذة الرئيسية وجميع اللوحات لكلا المثبّتين
           & publish/installed/WinSystemCare.exe --self-test-ui
           if ($LASTEXITCODE -ne 0) {
-            throw "UI startup self-test failed for installed build (exit code $LASTEXITCODE)."
+            throw "UI startup self-test failed for full installed build (exit code $LASTEXITCODE)."
           }
-          & publish/light/WinSystemCare.exe --self-test-ui
+          & publish/installed-light/WinSystemCare.exe --self-test-ui
           if ($LASTEXITCODE -ne 0) {
-            throw "UI startup self-test failed for light build (exit code $LASTEXITCODE)."
+            throw "UI startup self-test failed for light installed build (exit code $LASTEXITCODE)."
           }
 
-          # 4. بناء المثبّت الرسمي العربي عبر Inno Setup 6
+          # 4. بناء المثبّت الرسمي الكامل والمثبّت الرسمي الخفيف عبر Inno Setup 6
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress
@@ -87,7 +87,7 @@ jobs:
 
           [xml]$csproj = Get-Content "src/WinSystemCare.App/WinSystemCare.App.csproj"
           $appVersion = ($csproj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1).Trim()
-          if ([string]::IsNullOrWhiteSpace($appVersion)) { $appVersion = "1.7.0" }
+          if ([string]::IsNullOrWhiteSpace($appVersion)) { $appVersion = "1.7.2" }
 
           $innoDir = Split-Path $iscc -Parent
           $builtInArabic = Join-Path $innoDir "Languages\Arabic.isl"
@@ -97,22 +97,29 @@ jobs:
             $arabicArg = "/DArabicIslFile=Arabic.isl"
           }
 
-          & $iscc "/DMyAppVersion=$appVersion" $arabicArg "installer\WinSystemCare.iss"
+          # المثبّت الكامل (WinSystemCare-Setup.exe)
+          & $iscc "/DMyAppVersion=$appVersion" "/DPublishDir=..\publish\installed" "/DOutputBaseName=WinSystemCare-Setup" $arabicArg "installer\WinSystemCare.iss"
           if ($LASTEXITCODE -ne 0) {
-            throw "ISCC.exe failed with exit code $LASTEXITCODE"
+            throw "ISCC.exe failed for Full Setup with exit code $LASTEXITCODE"
           }
 
-          if (-not (Test-Path "release-assets/WinSystemCare-Setup.exe")) {
-            throw "WinSystemCare-Setup.exe was not generated."
+          # المثبّت الخفيف (WinSystemCare-Light-Setup.exe)
+          & $iscc "/DMyAppVersion=$appVersion" "/DPublishDir=..\publish\installed-light" "/DOutputBaseName=WinSystemCare-Light-Setup" "/DIsLightInstaller=1" $arabicArg "installer\WinSystemCare.iss"
+          if ($LASTEXITCODE -ne 0) {
+            throw "ISCC.exe failed for Light Setup with exit code $LASTEXITCODE"
           }
 
-          $hSetup = (Get-FileHash release-assets/WinSystemCare-Setup.exe -Algorithm SHA256).Hash
-          $h1 = (Get-FileHash release-assets/WinSystemCare.exe -Algorithm SHA256).Hash
-          $h2 = (Get-FileHash release-assets/WinSystemCare-Light.exe -Algorithm SHA256).Hash
+          if (-not (Test-Path "release-assets/WinSystemCare-Setup.exe") -or -not (Test-Path "release-assets/WinSystemCare-Light-Setup.exe")) {
+            throw "Expected installer executables were not generated."
+          }
+
+          $hLightSetup = (Get-FileHash release-assets/WinSystemCare-Light-Setup.exe -Algorithm SHA256).Hash
+          $hFullSetup = (Get-FileHash release-assets/WinSystemCare-Setup.exe -Algorithm SHA256).Hash
+          $hPortable = (Get-FileHash release-assets/WinSystemCare.exe -Algorithm SHA256).Hash
           @(
-            "$hSetup  WinSystemCare-Setup.exe",
-            "$h1  WinSystemCare.exe",
-            "$h2  WinSystemCare-Light.exe"
+            "$hLightSetup  WinSystemCare-Light-Setup.exe",
+            "$hFullSetup  WinSystemCare-Setup.exe",
+            "$hPortable  WinSystemCare.exe"
           ) | Set-Content -Path release-assets/SHA256SUMS.txt -Encoding UTF8
 
       - name: Upload workflow artifacts
@@ -135,9 +142,9 @@ jobs:
             "### أداة صيانة النظام ($tag)" | Set-Content -Path release-notes.md -Encoding UTF8
           }
           gh release create $tag `
+            release-assets/WinSystemCare-Light-Setup.exe `
             release-assets/WinSystemCare-Setup.exe `
             release-assets/WinSystemCare.exe `
-            release-assets/WinSystemCare-Light.exe `
             release-assets/SHA256SUMS.txt `
             --title "أداة صيانة النظام $tag" `
             --notes-file release-notes.md

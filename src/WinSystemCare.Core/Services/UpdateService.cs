@@ -16,6 +16,7 @@ public sealed class UpdateService
     private static readonly HttpClient SharedHttpClient = CreateHttpClient();
 
     public const string SetupInstallerAssetName = "WinSystemCare-Setup.exe";
+    public const string LightSetupInstallerAssetName = "WinSystemCare-Light-Setup.exe";
     public const string PortableStandaloneAssetName = "WinSystemCare.exe";
     public const string PortableLightAssetName = "WinSystemCare-Light.exe";
 
@@ -28,8 +29,8 @@ public sealed class UpdateService
     }
 
     /// <summary>
-    /// يكتشف ما إذا كانت الأداة تعمل من التثبيت الرسمي في مجلد البرامج (Inno Setup / ملفات غير مضغوطة)
-    /// أم كنسخة محمولة مستقلة أم نسخة محمولة خفيفة.
+    /// يكتشف بدقة نوع النسخة المثبّتة أو المحمولة حتى تحدّث كل نسخة نفسها إلى نفس نسختها فقط:
+    /// InstalledSetup (المثبّت الكامل) | InstalledSetupLight (المثبّت الخفيف) | PortableStandalone | PortableLight.
     /// </summary>
     public static AppInstallMode DetectInstallMode(string? executablePath)
     {
@@ -41,10 +42,23 @@ public sealed class UpdateService
             var dir = Path.GetDirectoryName(executablePath);
             if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir))
             {
-                if (File.Exists(Path.Combine(dir, "unins000.exe")) ||
-                    File.Exists(Path.Combine(dir, "WinSystemCare.Core.dll")))
+                bool isUnpackedInstall = File.Exists(Path.Combine(dir, "unins000.exe")) ||
+                                         File.Exists(Path.Combine(dir, "WinSystemCare.Core.dll"));
+                if (isUnpackedInstall)
                 {
-                    return AppInstallMode.InstalledSetup;
+                    var editionFile = Path.Combine(dir, "edition.txt");
+                    if (File.Exists(editionFile))
+                    {
+                        var marker = File.ReadAllText(editionFile).Trim();
+                        if (marker.Equals("light", StringComparison.OrdinalIgnoreCase))
+                            return AppInstallMode.InstalledSetupLight;
+                        if (marker.Equals("full", StringComparison.OrdinalIgnoreCase))
+                            return AppInstallMode.InstalledSetup;
+                    }
+
+                    return File.Exists(Path.Combine(dir, "coreclr.dll"))
+                        ? AppInstallMode.InstalledSetup
+                        : AppInstallMode.InstalledSetupLight;
                 }
             }
 
@@ -65,7 +79,8 @@ public sealed class UpdateService
 
     public static bool DetectIsLightEdition(string? executablePath)
     {
-        return DetectInstallMode(executablePath) == AppInstallMode.PortableLight;
+        var mode = DetectInstallMode(executablePath);
+        return mode is AppInstallMode.PortableLight or AppInstallMode.InstalledSetupLight;
     }
 
     public Task<UpdateCheckResult> CheckForUpdateAsync(
@@ -162,6 +177,7 @@ public sealed class UpdateService
             var preferredFileName = installMode switch
             {
                 AppInstallMode.InstalledSetup => SetupInstallerAssetName,
+                AppInstallMode.InstalledSetupLight => LightSetupInstallerAssetName,
                 AppInstallMode.PortableLight => PortableLightAssetName,
                 _ => PortableStandaloneAssetName
             };
@@ -323,8 +339,12 @@ public sealed class UpdateService
         string currentExePath,
         int currentProcessId)
     {
-        if (update.AssetFileName.Equals(SetupInstallerAssetName, StringComparison.OrdinalIgnoreCase) ||
-            DetectInstallMode(currentExePath) == AppInstallMode.InstalledSetup)
+        bool isSetupAsset =
+            update.AssetFileName.Equals(SetupInstallerAssetName, StringComparison.OrdinalIgnoreCase) ||
+            update.AssetFileName.Equals(LightSetupInstallerAssetName, StringComparison.OrdinalIgnoreCase);
+
+        var mode = DetectInstallMode(currentExePath);
+        if (isSetupAsset || mode is AppInstallMode.InstalledSetup or AppInstallMode.InstalledSetupLight)
         {
             return LaunchInstallerUpgrade(downloadedExePath);
         }
