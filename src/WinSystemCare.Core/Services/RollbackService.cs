@@ -34,7 +34,8 @@ public sealed class RollbackService
         StartupService startupService,
         HardwareHealthService hardwareService,
         ExecutionLogger logger,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        DellBiosService? dellBiosService = null)
     {
         if (entry.IsReverted)
         {
@@ -70,6 +71,16 @@ public sealed class RollbackService
                 bool previousEnabled = entry.PreviousValue.Equals("on", StringComparison.OrdinalIgnoreCase)
                     || entry.PreviousValue.Equals("true", StringComparison.OrdinalIgnoreCase);
                 outcome = await hardwareService.SetHibernationAsync(previousEnabled, cancellationToken);
+                break;
+
+            case RollbackKind.DellBios:
+                var biosSvc = dellBiosService ?? new DellBiosService();
+                outcome = await biosSvc.ApplySingleOptionAsync(
+                    entry.TargetKey,
+                    entry.PreviousValue,
+                    setupPassword: null,
+                    customCctkPath: settings.CustomDellCctkPath,
+                    cancellationToken: cancellationToken);
                 break;
 
             default:

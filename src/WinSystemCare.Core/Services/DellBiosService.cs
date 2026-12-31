@@ -1,0 +1,1189 @@
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.Win32;
+using WinSystemCare.Core.Models;
+
+namespace WinSystemCare.Core.Services;
+
+/// <summary>
+/// خدمة التحكم الحقيقي في إعدادات بايوس أجهزة ديل عبر أداة Dell Command | Configure (cctk.exe).
+/// تتولى اكتشاف أجهزة ديل، التنزيل الرسمي والتحقق من السلامة والتثبيت الصامت مع إزالة الاختصارات،
+/// القراءة الحية للخيارات المدعومة فعلياً على الجهاز فقط، التطبيق الدفعي، النسخ الاحتياطي، والاستعادة.
+/// </summary>
+public sealed class DellBiosService
+{
+    public const string FallbackInstallerVersion = "5.2.1.16";
+    public const string FallbackInstallerUrl =
+        "https://dl.dell.com/FOLDER13914977M/1/Dell-Command-Configure-Application_5RNW8_WIN64_5.2.1.16_A00.EXE";
+    public const string FallbackInstallerSha256 =
+        "521FAFC70F7F587B49B3F48CCD5FD24474320A43F34ACDF4CC6A72ED22A1E648";
+    public const long FallbackInstallerApproxBytes = 86_000_000;
+
+    private const string WingetManifestDirApi =
+        "https://api.github.com/repos/microsoft/winget-pkgs/contents/manifests/d/Dell/CommandConfigure";
+
+    private static readonly HttpClient SharedHttpClient = CreateHttpClient();
+
+    private static readonly HashSet<string> CliMetaTokens = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "help", "h", "version", "infile", "i", "outfile", "o", "logfile", "l",
+        "ovrwrt", "valsetuppwd", "valsyspwd", "valownerpwd", "xml", "report",
+        "bootorder", "activebootlist", "bootlisttype", "sequence", "enabledevice", "disabledevice"
+    };
+
+    private static HttpClient CreateHttpClient()
+    {
+        var client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("WinSystemCare", "1.6.0"));
+        return client;
+    }
+
+    public static bool IsDellManufacturer(string? manufacturer)
+    {
+        if (string.IsNullOrWhiteSpace(manufacturer))
+            return false;
+
+        return manufacturer.Contains("dell", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// فحص سريع وفوري من السجل لاكتشاف ما إذا كان الجهاز من شركة Dell دون تأخير عند فتح البرنامج.
+    /// </summary>
+    public DellSystemDetectionResult DetectDellSystemFast()
+    {
+        if (!OperatingSystem.IsWindows())
+            return new DellSystemDetectionResult { IsDell = false };
+
+        try
+        {
+            string manufacturer = string.Empty;
+            string model = string.Empty;
+            string biosVersion = string.Empty;
+
+            using (var biosKey = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\BIOS"))
+            {
+                if (biosKey != null)
+                {
+                    manufacturer = biosKey.GetValue("SystemManufacturer")?.ToString()?.Trim() ?? string.Empty;
+                    model = biosKey.GetValue("SystemProductName")?.ToString()?.Trim() ?? string.Empty;
+                    biosVersion = biosKey.GetValue("BIOSVersion")?.ToString()?.Trim() ?? string.Empty;
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(manufacturer))
+            {
+                using var sysKey = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\SystemInformation");
+                if (sysKey != null)
+                {
+                    manufacturer = sysKey.GetValue("SystemManufacturer")?.ToString()?.Trim() ?? string.Empty;
+                    if (string.IsNullOrWhiteSpace(model))
+                        model = sysKey.GetValue("SystemProductName")?.ToString()?.Trim() ?? string.Empty;
+                    if (string.IsNullOrWhiteSpace(biosVersion))
+                        biosVersion = sysKey.GetValue("BIOSVersion")?.ToString()?.Trim() ?? string.Empty;
+                }
+            }
+
+            return new DellSystemDetectionResult
+            {
+                IsDell = IsDellManufacturer(manufacturer),
+                Manufacturer = manufacturer,
+                Model = model,
+                BiosVersion = biosVersion
+            };
+        }
+        catch
+        {
+            return new DellSystemDetectionResult { IsDell = false };
+        }
+    }
+
+    public async Task<DellSystemDetectionResult> DetectDellSystemFullAsync(CancellationToken cancellationToken = default)
+    {
+        var fast = DetectDellSystemFast();
+        if (!OperatingSystem.IsWindows())
+            return fast;
+
+        try
+        {
+            const string ps =
+                "$cs = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue; " +
+                "$b = Get-CimInstance Win32_BIOS -ErrorAction SilentlyContinue; " +
+                "[PSCustomObject]@{ Manufacturer=$cs.Manufacturer; Model=$cs.Model; BiosVersion=$b.SMBIOSBIOSVersion; ServiceTag=$b.SerialNumber } | ConvertTo-Json -Compress";
+
+            var res = await ProcessRunner.RunPowerShellAsync(ps, cancellationToken, timeoutMs: 15_000);
+            if (!res.Success || string.IsNullOrWhiteSpace(res.StandardOutput))
+                return fast;
+
+            using var doc = JsonDocument.Parse(res.StandardOutput.Trim());
+            var root = doc.RootElement;
+            string manufacturer = root.TryGetProperty("Manufacturer", out var m) ? m.GetString()?.Trim() ?? fast.Manufacturer : fast.Manufacturer;
+            string model = root.TryGetProperty("Model", out var mo) ? mo.GetString()?.Trim() ?? fast.Model : fast.Model;
+            string biosVer = root.TryGetProperty("BiosVersion", out var bv) ? bv.GetString()?.Trim() ?? fast.BiosVersion : fast.BiosVersion;
+            string tag = root.TryGetProperty("ServiceTag", out var st) ? st.GetString()?.Trim() ?? string.Empty : string.Empty;
+
+            return new DellSystemDetectionResult
+            {
+                IsDell = IsDellManufacturer(manufacturer),
+                Manufacturer = manufacturer,
+                Model = model,
+                BiosVersion = biosVer,
+                ServiceTag = tag
+            };
+        }
+        catch
+        {
+            return fast;
+        }
+    }
+
+    public DellCctkInstallInfo FindInstalledCctk(string? customPath = null)
+    {
+        var candidates = new List<string>();
+        if (!string.IsNullOrWhiteSpace(customPath))
+            candidates.Add(customPath.Trim());
+
+        if (OperatingSystem.IsWindows())
+        {
+            var pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+            var pf64 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+
+            if (!string.IsNullOrWhiteSpace(pf86))
+            {
+                candidates.Add(Path.Combine(pf86, "Dell", "Command Configure", "X86_64", "cctk.exe"));
+                candidates.Add(Path.Combine(pf86, "Dell", "Command Configure", "X86", "cctk.exe"));
+            }
+
+            if (!string.IsNullOrWhiteSpace(pf64))
+            {
+                candidates.Add(Path.Combine(pf64, "Dell", "Command Configure", "X86_64", "cctk.exe"));
+                candidates.Add(Path.Combine(pf64, "Dell", "Command Configure", "X86", "cctk.exe"));
+            }
+        }
+
+        foreach (var path in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (File.Exists(path))
+            {
+                return new DellCctkInstallInfo
+                {
+                    IsInstalled = true,
+                    CctkExePath = path
+                };
+            }
+        }
+
+        return new DellCctkInstallInfo { IsInstalled = false };
+    }
+
+    /// <summary>
+    /// يجلب رابط الحزمة الرسمية الأحدث من Dell عبر دليل Winget الرسمي (مع التحقق الصارم من نطاق dl.dell.com وبصمة SHA-256)،
+    /// ويعود للنسخة الرسمية الموثّقة 5.2.1.16 تلقائياً إذا تعذر الاتصال بـ GitHub.
+    /// </summary>
+    public async Task<DellInstallerPackageInfo> ResolveLatestInstallerAsync(CancellationToken cancellationToken = default)
+    {
+        var fallback = new DellInstallerPackageInfo
+        {
+            Version = FallbackInstallerVersion,
+            DownloadUrl = FallbackInstallerUrl,
+            Sha256 = FallbackInstallerSha256,
+            ExpectedSizeBytes = FallbackInstallerApproxBytes
+        };
+
+        try
+        {
+            using var dirReq = new HttpRequestMessage(HttpMethod.Get, WingetManifestDirApi);
+            dirReq.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+            using var dirResp = await SharedHttpClient.SendAsync(dirReq, cancellationToken);
+            if (!dirResp.IsSuccessStatusCode)
+                return fallback;
+
+            using var dirDoc = JsonDocument.Parse(await dirResp.Content.ReadAsStringAsync(cancellationToken));
+            if (dirDoc.RootElement.ValueKind != JsonValueKind.Array)
+                return fallback;
+
+            var versions = new List<(string Raw, Version Parsed)>();
+            foreach (var item in dirDoc.RootElement.EnumerateArray())
+            {
+                var name = item.TryGetProperty("name", out var n) ? n.GetString() : null;
+                if (!string.IsNullOrWhiteSpace(name) && Version.TryParse(name, out var parsed))
+                {
+                    versions.Add((name, parsed));
+                }
+            }
+
+            if (versions.Count == 0)
+                return fallback;
+
+            var latest = versions.OrderByDescending(v => v.Parsed).First();
+            var manifestUrl = $"{WingetManifestDirApi}/{latest.Raw}/Dell.CommandConfigure.installer.yaml";
+            using var manReq = new HttpRequestMessage(HttpMethod.Get, manifestUrl);
+            manReq.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+            using var manResp = await SharedHttpClient.SendAsync(manReq, cancellationToken);
+            if (!manResp.IsSuccessStatusCode)
+                return fallback;
+
+            using var manDoc = JsonDocument.Parse(await manResp.Content.ReadAsStringAsync(cancellationToken));
+            if (!manDoc.RootElement.TryGetProperty("content", out var contentProp))
+                return fallback;
+
+            var base64 = (contentProp.GetString() ?? string.Empty).Replace("\n", "").Replace("\r", "");
+            var yaml = Encoding.UTF8.GetString(Convert.FromBase64String(base64));
+            var parsedPkg = ParseWingetInstallerYaml(yaml);
+            return parsedPkg ?? fallback;
+        }
+        catch
+        {
+            return fallback;
+        }
+    }
+
+    public static DellInstallerPackageInfo? ParseWingetInstallerYaml(string yaml)
+    {
+        if (string.IsNullOrWhiteSpace(yaml))
+            return null;
+
+        var verMatch = Regex.Match(yaml, @"^\s*PackageVersion:\s*([^\s#]+)", RegexOptions.Multiline);
+        var urlMatch = Regex.Match(yaml, @"^\s*InstallerUrl:\s*(https://[^\s#]+)", RegexOptions.Multiline | RegexOptions.IgnoreCase);
+        var shaMatch = Regex.Match(yaml, @"^\s*InstallerSha256:\s*([0-9A-Fa-f]{64})", RegexOptions.Multiline);
+
+        if (!urlMatch.Success || !shaMatch.Success)
+            return null;
+
+        var url = urlMatch.Groups[1].Value.Trim();
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            !uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) ||
+            !uri.Host.Equals("dl.dell.com", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return new DellInstallerPackageInfo
+        {
+            Version = verMatch.Success ? verMatch.Groups[1].Value.Trim() : FallbackInstallerVersion,
+            DownloadUrl = url,
+            Sha256 = shaMatch.Groups[1].Value.Trim().ToUpperInvariant(),
+            ExpectedSizeBytes = FallbackInstallerApproxBytes
+        };
+    }
+
+    /// <summary>
+    /// ينزّل أداة Dell Command | Configure مباشرة من خادم Dell الرسمي مع الإبلاغ عن الحجم الفعلي،
+    /// يتحقق من البصمة الرقمية، يثبّتها بصمت تام (/s)، ويزيل اختصارات سطح المكتب وقائمة ابدأ.
+    /// </summary>
+    public async Task<(bool Success, string? CctkExePath, string MessageAr)> DownloadAndInstallCctkAsync(
+        IProgress<DellInstallProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!OperatingSystem.IsWindows())
+            return (false, null, "تثبيت أداة ديل متاح على نظام ويندوز فقط.");
+
+        progress?.Report(new DellInstallProgress { StageAr = "جاري التحقق من أحدث إصدار رسمي من Dell..." });
+        var pkg = await ResolveLatestInstallerAsync(cancellationToken);
+
+        var tempInstaller = Path.Combine(
+            Path.GetTempPath(),
+            $"Dell_Command_Configure_{pkg.Version}_{Guid.NewGuid():N}.exe");
+
+        try
+        {
+            using var resp = await SharedHttpClient.GetAsync(pkg.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            resp.EnsureSuccessStatusCode();
+
+            long totalBytes = resp.Content.Headers.ContentLength ?? pkg.ExpectedSizeBytes;
+            progress?.Report(new DellInstallProgress
+            {
+                StageAr = $"جاري تنزيل Dell Command | Configure ({pkg.Version}) — الحجم: {ByteSizeFormatter.Format(totalBytes)}",
+                BytesDownloaded = 0,
+                TotalBytes = totalBytes
+            });
+
+            await using (var remoteStream = await resp.Content.ReadAsStreamAsync(cancellationToken))
+            await using (var localStream = File.Create(tempInstaller))
+            {
+                var buffer = new byte[81920];
+                long downloaded = 0;
+                int read;
+                while ((read = await remoteStream.ReadAsync(buffer, cancellationToken)) > 0)
+                {
+                    await localStream.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+                    downloaded += read;
+                    progress?.Report(new DellInstallProgress
+                    {
+                        StageAr = $"جاري تنزيل أداة ديل الرسمية ({ByteSizeFormatter.Format(downloaded)} من {ByteSizeFormatter.Format(totalBytes)})...",
+                        BytesDownloaded = downloaded,
+                        TotalBytes = totalBytes
+                    });
+                }
+            }
+
+            progress?.Report(new DellInstallProgress
+            {
+                StageAr = "جاري التحقق من سلامة الملف المحمّل من خادم ديل...",
+                BytesDownloaded = totalBytes,
+                TotalBytes = totalBytes
+            });
+
+            var actualHash = ComputeFileSha256(tempInstaller);
+            if (!actualHash.Equals(pkg.Sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                TryDeleteFile(tempInstaller);
+                return (false, null, "فشل التحقق من سلامة ملف التثبيت المحمّل؛ تم إلغاء التثبيت تلقائياً لحمايتك.");
+            }
+
+            progress?.Report(new DellInstallProgress
+            {
+                StageAr = "جاري التثبيت الصامت لأداة Dell Command | Configure (قد يستغرق دقيقة)...",
+                BytesDownloaded = totalBytes,
+                TotalBytes = totalBytes
+            });
+
+            var installRes = await ProcessRunner.RunWithArgumentListAsync(
+                tempInstaller,
+                ["/s"],
+                cancellationToken,
+                timeoutMs: 360_000);
+
+            TryDeleteFile(tempInstaller);
+
+            if (!installRes.Success && installRes.ExitCode != 3010)
+            {
+                return (false, null,
+                    $"تعذر إكمال التثبيت الصامت لأداة ديل (رمز الخروج: {installRes.ExitCode}). تأكد من تشغيل البرنامج كمسؤول.");
+            }
+
+            // بعض حزم Dell Update Package تطلق عملية تثبيت فرعية تستغرق ثوانٍ إضافية بعد خروج الملف الأول
+            var found = FindInstalledCctk();
+            for (int waitAttempt = 0; !found.IsInstalled && waitAttempt < 18; waitAttempt++)
+            {
+                await Task.Delay(1500, cancellationToken);
+                found = FindInstalledCctk();
+            }
+
+            // إزالة اختصارات سطح المكتب وقائمة ابدأ حتى يبقى التحكم عبر أداتنا وحدها بدون فوضى
+            RemoveDellGuiShortcuts();
+
+            if (!found.IsInstalled || string.IsNullOrWhiteSpace(found.CctkExePath))
+            {
+                return (false, null,
+                    "اكتمل تشغيل المثبّت، لكن لم يتم العثور على الملف cctk.exe في المسار القياسي. يمكنك تحديد مساره يدوياً أو إعادة المحاولة.");
+            }
+
+            return (true, found.CctkExePath,
+                $"تم تنزيل وتثبيت أداة Dell Command | Configure ({pkg.Version}) بنجاح وبشكل صامت، مع تنظيف الاختصارات الزائدة.");
+        }
+        catch (OperationCanceledException)
+        {
+            TryDeleteFile(tempInstaller);
+            return (false, null, "تم إلغاء تنزيل أو تثبيت أداة ديل.");
+        }
+        catch (Exception ex)
+        {
+            TryDeleteFile(tempInstaller);
+            return (false, null, $"حدث خطأ أثناء تنزيل أو تثبيت أداة ديل: {ex.Message}");
+        }
+    }
+
+    public static int RemoveDellGuiShortcuts()
+    {
+        if (!OperatingSystem.IsWindows())
+            return 0;
+
+        int removed = 0;
+        var dirsToCheck = new[]
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory),
+            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu), "Programs", "Dell"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs", "Dell"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), "Dell"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Dell")
+        };
+
+        foreach (var dir in dirsToCheck.Where(d => !string.IsNullOrWhiteSpace(d) && Directory.Exists(d)).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            try
+            {
+                foreach (var lnk in Directory.EnumerateFiles(dir, "*.lnk", SearchOption.AllDirectories))
+                {
+                    var name = Path.GetFileName(lnk);
+                    if (name.Contains("Command", StringComparison.OrdinalIgnoreCase) &&
+                        name.Contains("Configure", StringComparison.OrdinalIgnoreCase))
+                    {
+                        TryDeleteFile(lnk);
+                        removed++;
+                    }
+                }
+            }
+            catch
+            {
+                // تجاهل آمن إن لم تتوفر صلاحية على مجلد معين
+            }
+        }
+
+        return removed;
+    }
+
+    /// <summary>
+    /// يقرأ جميع خيارات البايوس المدعومة فعلياً على هذا الجهاز فقط من cctk.exe، مع ترتيب الإقلاع وحالة كلمات المرور.
+    /// أي خيار غير مدعوم على هذا الجهاز لا يُدرج إطلاقاً — تماماً مثل شاشة البايوس الحقيقية.
+    /// </summary>
+    public async Task<DellBiosScanResult> ReadLiveBiosAsync(
+        string cctkExePath,
+        CancellationToken cancellationToken = default)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return new DellBiosScanResult
+            {
+                Success = false,
+                MessageAr = "قراءة بايوس ديل متاحة على نظام ويندوز فقط."
+            };
+        }
+
+        if (string.IsNullOrWhiteSpace(cctkExePath) || !File.Exists(cctkExePath))
+        {
+            return new DellBiosScanResult
+            {
+                Success = false,
+                MessageAr = "لم يتم العثور على ملف أداة ديل (cctk.exe). يرجى تثبيتها أولاً."
+            };
+        }
+
+        var workingDir = Path.GetDirectoryName(cctkExePath);
+        var tempIni = Path.Combine(Path.GetTempPath(), $"wsc_dell_bios_{Guid.NewGuid():N}.ini");
+
+        try
+        {
+            var sysInfo = await DetectDellSystemFullAsync(cancellationToken);
+
+            // 1. نسخة الأداة
+            var verRes = await ProcessRunner.RunWithArgumentListAsync(
+                cctkExePath, ["--version"], cancellationToken, timeoutMs: 20_000, workingDirectory: workingDir);
+            var cctkVersion = ParseCctkVersion(verRes.StandardOutput);
+
+            // 2. تصدير جميع خيارات البايوس المدعومة فعلياً على هذا الجهاز في عملية واحدة سريعة
+            var dumpRes = await ProcessRunner.RunWithArgumentListAsync(
+                cctkExePath, ["-o", tempIni], cancellationToken, timeoutMs: 45_000, workingDirectory: workingDir);
+
+            if (!File.Exists(tempIni))
+            {
+                var err = DellBiosCatalog.TranslateErrorAr(dumpRes.ExitCode, dumpRes.StandardError + "\n" + dumpRes.StandardOutput);
+                return new DellBiosScanResult
+                {
+                    Success = false,
+                    SystemInfo = sysInfo,
+                    CctkVersion = cctkVersion,
+                    MessageAr = $"تعذرت قراءة إعدادات البايوس من أداة ديل: {err}"
+                };
+            }
+
+            var iniContent = await File.ReadAllTextAsync(tempIni, cancellationToken);
+            var parsedPairs = ParseOutfileIni(iniContent);
+
+            // 3. فحص حالة كلمتي مرور البايوس والنظام (مضبوطة أم لا)
+            var setupPwdStatus = await QueryPasswordStateAsync(cctkExePath, workingDir, "--setuppwd", cancellationToken);
+            var sysPwdStatus = await QueryPasswordStateAsync(cctkExePath, workingDir, "--syspwd", cancellationToken);
+
+            // 4. قراءة ترتيب الإقلاع الحي
+            var bootOrderRes = await ProcessRunner.RunWithArgumentListAsync(
+                cctkExePath, ["bootorder"], cancellationToken, timeoutMs: 20_000, workingDirectory: workingDir);
+            var bootOrder = ParseBootOrderOutput(bootOrderRes.StandardOutput);
+
+            // 5. بناء قائمة الخيارات الحية المدعومة فقط على هذا الجهاز
+            var options = BuildLiveOptions(parsedPairs, setupPwdStatus, sysPwdStatus);
+
+            return new DellBiosScanResult
+            {
+                Success = true,
+                SystemInfo = sysInfo,
+                CctkVersion = cctkVersion,
+                IsSetupPasswordSet = setupPwdStatus.IsSet,
+                IsSystemPasswordSet = sysPwdStatus.IsSet,
+                Options = options,
+                BootOrder = bootOrder,
+                MessageAr = $"تمت قراءة {options.Count} خياراً مدعوماً فعلياً من بايوس جهازك ({sysInfo.Model})."
+            };
+        }
+        catch (Exception ex)
+        {
+            return new DellBiosScanResult
+            {
+                Success = false,
+                MessageAr = $"حدث خطأ أثناء قراءة إعدادات بايوس ديل: {ex.Message}"
+            };
+        }
+        finally
+        {
+            TryDeleteFile(tempIni);
+        }
+    }
+
+    private static async Task<(bool IsSupported, bool IsSet)> QueryPasswordStateAsync(
+        string cctkExePath,
+        string? workingDir,
+        string tokenArg,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var res = await ProcessRunner.RunWithArgumentListAsync(
+                cctkExePath, [tokenArg], cancellationToken, timeoutMs: 12_000, workingDirectory: workingDir);
+            var combined = (res.StandardOutput + "\n" + res.StandardError).ToLowerInvariant();
+
+            if (combined.Contains("not supported") || combined.Contains("not available"))
+                return (false, false);
+
+            if (combined.Contains("is not set") || combined.Contains("not set"))
+                return (true, false);
+
+            if (combined.Contains("is set") || combined.Contains("password is set"))
+                return (true, true);
+
+            return (res.Success, false);
+        }
+        catch
+        {
+            return (false, false);
+        }
+    }
+
+    /// <summary>
+    /// يجلب القيم المدعومة فعلياً والوصف الدقيق لخيار واحد عند اختياره (cctk.exe -h --token) ويخزّنها مؤقتاً بالجلسة.
+    /// </summary>
+    public async Task<DellOptionHelpInfo> LoadOptionHelpAsync(
+        string cctkExePath,
+        DellBiosLiveOption option,
+        CancellationToken cancellationToken = default)
+    {
+        if (option.IsSupportedValuesLoaded)
+        {
+            return new DellOptionHelpInfo
+            {
+                SupportedValues = option.SupportedValues,
+                Description = option.RawHelpDescription,
+                IsReadOnly = option.DetectedReadOnlyFromHelp
+            };
+        }
+
+        if (!OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(cctkExePath) || !File.Exists(cctkExePath))
+        {
+            var fallbackValues = option.Metadata?.CommonValues.ToList() ?? [];
+            if (!string.IsNullOrWhiteSpace(option.CurrentValue) &&
+                fallbackValues.Count > 0 &&
+                !fallbackValues.Contains(option.CurrentValue, StringComparer.OrdinalIgnoreCase))
+            {
+                fallbackValues.Insert(0, option.CurrentValue);
+            }
+
+            option.SupportedValues = fallbackValues;
+            option.IsSupportedValuesLoaded = true;
+            return new DellOptionHelpInfo { SupportedValues = fallbackValues };
+        }
+
+        try
+        {
+            var workingDir = Path.GetDirectoryName(cctkExePath);
+            var res = await ProcessRunner.RunWithArgumentListAsync(
+                cctkExePath, ["-h", $"--{option.Token}"], cancellationToken, timeoutMs: 15_000, workingDirectory: workingDir);
+
+            var help = ParseOptionHelpOutput(res.StandardOutput + "\n" + res.StandardError, option.Token);
+
+            var finalValues = help.SupportedValues.Count > 0
+                ? help.SupportedValues
+                : (option.Metadata?.CommonValues.ToList() ?? []);
+
+            if (!string.IsNullOrWhiteSpace(option.CurrentValue) &&
+                option.ValueKind == DellBiosValueKind.EnumChoice &&
+                finalValues.Count > 0 &&
+                !finalValues.Contains(option.CurrentValue, StringComparer.OrdinalIgnoreCase))
+            {
+                finalValues.Insert(0, option.CurrentValue);
+            }
+
+            option.SupportedValues = finalValues;
+            option.RawHelpDescription = help.Description;
+            option.DetectedReadOnlyFromHelp = help.IsReadOnly;
+            option.IsSupportedValuesLoaded = true;
+
+            return help;
+        }
+        catch
+        {
+            option.SupportedValues = option.Metadata?.CommonValues.ToList() ?? [];
+            option.IsSupportedValuesLoaded = true;
+            return new DellOptionHelpInfo { SupportedValues = option.SupportedValues };
+        }
+    }
+
+    /// <summary>
+    /// يطبّق جميع التغييرات المعلّقة دفعة واحدة (مثل زر Apply في شاشة البايوس)،
+    /// ويسجّل التغييرات القابلة للرجوع تلقائياً في دفتر الرجوع الشامل.
+    /// </summary>
+    public async Task<DellBiosApplyBatchResult> ApplyPendingChangesAsync(
+        string cctkExePath,
+        IReadOnlyList<DellBiosPendingChange> pendingChanges,
+        string? setupPassword,
+        AppSettings? settings,
+        SettingsStore? settingsStore,
+        RollbackService? rollbackService,
+        ExecutionLogger? logger,
+        CancellationToken cancellationToken = default)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return new DellBiosApplyBatchResult
+            {
+                Success = false,
+                MessageAr = "تطبيق تعديلات بايوس ديل متاح على نظام ويندوز فقط."
+            };
+        }
+
+        if (pendingChanges.Count == 0)
+        {
+            return new DellBiosApplyBatchResult
+            {
+                Success = true,
+                MessageAr = "لا توجد تعديلات معلّقة لتطبيقها."
+            };
+        }
+
+        var workingDir = Path.GetDirectoryName(cctkExePath);
+        var results = new List<DellBiosApplyItemResult>();
+        bool anyRestartRequired = false;
+        bool needsSetupPassword = false;
+
+        foreach (var change in pendingChanges)
+        {
+            var args = new List<string> { $"--{change.Token}={change.NewValue}" };
+            if (!string.IsNullOrEmpty(setupPassword))
+            {
+                args.Add($"--valsetuppwd={setupPassword}");
+            }
+
+            var cmd = await ProcessRunner.RunWithArgumentListAsync(
+                cctkExePath, args, cancellationToken, timeoutMs: 30_000, workingDirectory: workingDir);
+
+            var combined = (cmd.StandardOutput + "\n" + cmd.StandardError).Trim();
+            bool ok = cmd.Success;
+
+            if (!ok && (cmd.ExitCode == 191 ||
+                        combined.Contains("setup password is required", StringComparison.OrdinalIgnoreCase) ||
+                        combined.Contains("valsetuppwd", StringComparison.OrdinalIgnoreCase)))
+            {
+                needsSetupPassword = true;
+            }
+
+            var msgAr = ok
+                ? (change.RequiresRestart
+                    ? "تم التطبيق بنجاح (يبدأ مفعوله بعد إعادة التشغيل)."
+                    : "تم التطبيق بنجاح.")
+                : DellBiosCatalog.TranslateErrorAr(cmd.ExitCode, combined);
+
+            if (ok && change.RequiresRestart)
+                anyRestartRequired = true;
+
+            results.Add(new DellBiosApplyItemResult
+            {
+                Token = change.Token,
+                TitleAr = change.TitleAr,
+                OldValue = change.OldValue,
+                NewValue = change.NewValue,
+                Success = ok,
+                ExitCode = cmd.ExitCode,
+                MessageAr = msgAr,
+                RequiresRestart = change.RequiresRestart
+            });
+
+            // لا نطبع قيم كلمات المرور في السجل أبداً!
+            var logDetail = change.IsPasswordChange
+                ? $"{change.TitleAr}: {(ok ? "تم التحديث بنجاح" : msgAr)}"
+                : $"{change.TitleAr} ({change.Token}): {change.OldValue} -> {change.NewValue} | {msgAr}";
+            logger?.Append("بايوس ديل", $"تعديل: {change.TitleAr}", ok, logDetail);
+
+            if (ok && change.IsReversible && !change.IsPasswordChange &&
+                settings != null && settingsStore != null && rollbackService != null &&
+                !string.IsNullOrWhiteSpace(change.OldValue))
+            {
+                rollbackService.Record(settings, settingsStore, new RollbackEntry
+                {
+                    Kind = RollbackKind.DellBios,
+                    TitleAr = $"تعديل بايوس ديل: {change.TitleAr}",
+                    RestoreDescriptionAr = $"إعادة {change.TitleAr} ({change.Token}) من {change.NewValueDisplayAr} إلى {change.OldValueDisplayAr}",
+                    TargetKey = change.Token,
+                    PreviousValue = change.OldValue
+                });
+            }
+        }
+
+        int applied = results.Count(r => r.Success);
+        int failed = results.Count - applied;
+
+        var summary = failed == 0
+            ? (anyRestartRequired
+                ? $"تم تطبيق جميع التعديلات بنجاح ({applied} تعديل). يرجى إعادة تشغيل الجهاز لتفعيل التغييرات في البايوس."
+                : $"تم تطبيق جميع التعديلات بنجاح ({applied} تعديل).")
+            : (applied == 0
+                ? $"فشل تطبيق التعديلات ({failed} تعديل). {results.First(r => !r.Success).MessageAr}"
+                : $"تم تطبيق {applied} تعديل وفشل {failed} تعديل. راجع التفاصيل أدناه.");
+
+        return new DellBiosApplyBatchResult
+        {
+            Success = failed == 0,
+            HasWarnings = applied > 0 && failed > 0,
+            AppliedCount = applied,
+            FailedCount = failed,
+            RequiresRestart = anyRestartRequired,
+            NeedsSetupPassword = needsSetupPassword,
+            MessageAr = summary,
+            Items = results
+        };
+    }
+
+    /// <summary>
+    /// يطبّق تعديل خيار واحد (يُستخدم أيضاً من دفتر الرجوع الشامل RollbackService).
+    /// </summary>
+    public async Task<OperationOutcome> ApplySingleOptionAsync(
+        string token,
+        string value,
+        string? setupPassword = null,
+        string? customCctkPath = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!OperatingSystem.IsWindows())
+            return new OperationOutcome { Success = false, MessageAr = "تعديل بايوس ديل متاح على نظام ويندوز فقط." };
+
+        var install = FindInstalledCctk(customCctkPath);
+        if (!install.IsInstalled || string.IsNullOrWhiteSpace(install.CctkExePath))
+            return new OperationOutcome { Success = false, MessageAr = "أداة Dell Command | Configure غير مثبتة." };
+
+        var args = new List<string> { $"--{token}={value}" };
+        if (!string.IsNullOrEmpty(setupPassword))
+            args.Add($"--valsetuppwd={setupPassword}");
+
+        var res = await ProcessRunner.RunWithArgumentListAsync(
+            install.CctkExePath,
+            args,
+            cancellationToken,
+            timeoutMs: 30_000,
+            workingDirectory: Path.GetDirectoryName(install.CctkExePath));
+
+        var msg = DellBiosCatalog.TranslateErrorAr(res.ExitCode, res.StandardOutput + "\n" + res.StandardError);
+        return new OperationOutcome
+        {
+            Success = res.Success,
+            MessageAr = res.Success
+                ? $"تمت إعادة خيار البايوس ({token}) إلى القيمة ({value}) بنجاح. قد تحتاج لإعادة التشغيل لتفعيل الأثر."
+                : msg
+        };
+    }
+
+    /// <summary>
+    /// يطبّق تغييرات ترتيب الإقلاع (UEFI / Legacy وترتيب وتفعيل الأجهزة).
+    /// </summary>
+    public async Task<OperationOutcome> ApplyBootOrderAsync(
+        string cctkExePath,
+        DellBootOrderState desiredState,
+        string? previousActiveBootList,
+        string? setupPassword,
+        ExecutionLogger? logger,
+        CancellationToken cancellationToken = default)
+    {
+        if (!OperatingSystem.IsWindows())
+            return new OperationOutcome { Success = false, MessageAr = "تعديل ترتيب الإقلاع متاح على ويندوز فقط." };
+
+        var workingDir = Path.GetDirectoryName(cctkExePath);
+        var messages = new List<string>();
+        bool allOk = true;
+
+        if (!string.IsNullOrWhiteSpace(desiredState.ActiveBootList) &&
+            !string.Equals(desiredState.ActiveBootList, previousActiveBootList, StringComparison.OrdinalIgnoreCase))
+        {
+            var modeArgs = new List<string> { "bootorder", $"--activebootlist={desiredState.ActiveBootList}" };
+            if (!string.IsNullOrEmpty(setupPassword)) modeArgs.Add($"--valsetuppwd={setupPassword}");
+
+            var modeRes = await ProcessRunner.RunWithArgumentListAsync(cctkExePath, modeArgs, cancellationToken, 30_000, workingDir);
+            if (!modeRes.Success)
+            {
+                allOk = false;
+                messages.Add("وضع الإقلاع: " + DellBiosCatalog.TranslateErrorAr(modeRes.ExitCode, modeRes.StandardOutput + "\n" + modeRes.StandardError));
+            }
+        }
+
+        if (desiredState.Items.Count > 0)
+        {
+            var orderedKeys = desiredState.Items
+                .OrderBy(i => i.OrderNumber)
+                .Select(i => i.DeviceKey)
+                .Where(k => !string.IsNullOrWhiteSpace(k))
+                .ToList();
+
+            var enabledKeys = desiredState.Items.Where(i => i.IsEnabled && !string.IsNullOrWhiteSpace(i.DeviceKey)).Select(i => i.DeviceKey).ToList();
+            var disabledKeys = desiredState.Items.Where(i => !i.IsEnabled && !string.IsNullOrWhiteSpace(i.DeviceKey)).Select(i => i.DeviceKey).ToList();
+
+            var seqArgs = new List<string> { "bootorder" };
+            if (!string.IsNullOrWhiteSpace(desiredState.ActiveBootList))
+                seqArgs.Add($"--bootlisttype={desiredState.ActiveBootList}");
+            if (orderedKeys.Count > 0)
+                seqArgs.Add($"--sequence={string.Join(",", orderedKeys)}");
+            if (enabledKeys.Count > 0)
+                seqArgs.Add($"--enabledevice={string.Join(",", enabledKeys)}");
+            if (disabledKeys.Count > 0)
+                seqArgs.Add($"--disabledevice={string.Join(",", disabledKeys)}");
+            if (!string.IsNullOrEmpty(setupPassword))
+                seqArgs.Add($"--valsetuppwd={setupPassword}");
+
+            var seqRes = await ProcessRunner.RunWithArgumentListAsync(cctkExePath, seqArgs, cancellationToken, 30_000, workingDir);
+            if (!seqRes.Success)
+            {
+                allOk = false;
+                messages.Add(DellBiosCatalog.TranslateErrorAr(seqRes.ExitCode, seqRes.StandardOutput + "\n" + seqRes.StandardError));
+            }
+        }
+
+        var summary = allOk
+            ? "تم حفظ ترتيب الإقلاع بنجاح. سيُطبّق الترتيب الجديد عند إعادة التشغيل القادمة."
+            : $"تعذر حفظ بعض إعدادات ترتيب الإقلاع: {string.Join(" | ", messages)}";
+
+        logger?.Append("بايوس ديل", "تعديل ترتيب الإقلاع", allOk, summary);
+        return new OperationOutcome { Success = allOk, MessageAr = summary };
+    }
+
+    public async Task<OperationOutcome> ExportBackupIniAsync(
+        string cctkExePath,
+        string destinationPath,
+        CancellationToken cancellationToken = default)
+    {
+        if (!OperatingSystem.IsWindows())
+            return new OperationOutcome { Success = false, MessageAr = "التصدير متاح على ويندوز فقط." };
+
+        var res = await ProcessRunner.RunWithArgumentListAsync(
+            cctkExePath,
+            ["-o", destinationPath],
+            cancellationToken,
+            timeoutMs: 45_000,
+            workingDirectory: Path.GetDirectoryName(cctkExePath));
+
+        return res.Success && File.Exists(destinationPath)
+            ? new OperationOutcome { Success = true, MessageAr = $"تم حفظ نسخة احتياطية كاملة لإعدادات البايوس في:\n{destinationPath}" }
+            : new OperationOutcome { Success = false, MessageAr = DellBiosCatalog.TranslateErrorAr(res.ExitCode, res.StandardOutput + "\n" + res.StandardError) };
+    }
+
+    public async Task<OperationOutcome> ImportBackupIniAsync(
+        string cctkExePath,
+        string iniPath,
+        string? setupPassword,
+        CancellationToken cancellationToken = default)
+    {
+        if (!OperatingSystem.IsWindows())
+            return new OperationOutcome { Success = false, MessageAr = "الاستعادة متاحة على ويندوز فقط." };
+
+        if (!File.Exists(iniPath))
+            return new OperationOutcome { Success = false, MessageAr = "ملف النسخة الاحتياطية المحدد غير موجود." };
+
+        var args = new List<string> { "-i", iniPath };
+        if (!string.IsNullOrEmpty(setupPassword))
+            args.Add($"--valsetuppwd={setupPassword}");
+
+        var res = await ProcessRunner.RunWithArgumentListAsync(
+            cctkExePath,
+            args,
+            cancellationToken,
+            timeoutMs: 60_000,
+            workingDirectory: Path.GetDirectoryName(cctkExePath));
+
+        return res.Success
+            ? new OperationOutcome { Success = true, MessageAr = "تمت استعادة إعدادات البايوس من النسخة الاحتياطية بنجاح. يرجى إعادة تشغيل الجهاز لتطبيق كافة الإعدادات." }
+            : new OperationOutcome
+            {
+                Success = false,
+                HasWarnings = true,
+                MessageAr = $"اكتملت الاستعادة مع بعض الملاحظات أو الأخطاء: {DellBiosCatalog.TranslateErrorAr(res.ExitCode, res.StandardOutput + "\n" + res.StandardError)}"
+            };
+    }
+
+    // ==================== أدوات التحليل النقية (قابلة للاختبار الكامل على Linux وWindows) ====================
+
+    public static string ParseCctkVersion(string? output)
+    {
+        if (string.IsNullOrWhiteSpace(output)) return string.Empty;
+        var m = Regex.Match(output, @"(\d+\.\d+(?:\.\d+){0,2})");
+        return m.Success ? m.Groups[1].Value : output.Trim();
+    }
+
+    public static Dictionary<string, string> ParseOutfileIni(string iniContent)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(iniContent))
+            return result;
+
+        var lines = iniContent.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        foreach (var rawLine in lines)
+        {
+            var line = rawLine.Trim();
+            if (line.Length == 0 || line.StartsWith(';') || line.StartsWith('#') || line.StartsWith('['))
+                continue;
+
+            int eq = line.IndexOf('=');
+            if (eq <= 0)
+                continue;
+
+            var key = line[..eq].Trim();
+            var value = line[(eq + 1)..].Trim();
+
+            if (key.Length == 0 || CliMetaTokens.Contains(key))
+                continue;
+
+            result[key] = value;
+        }
+
+        return result;
+    }
+
+    public static List<DellBiosLiveOption> BuildLiveOptions(
+        IReadOnlyDictionary<string, string> parsedPairs,
+        (bool IsSupported, bool IsSet) setupPwdState,
+        (bool IsSupported, bool IsSet) sysPwdState)
+    {
+        var list = new List<DellBiosLiveOption>();
+
+        foreach (var kv in parsedPairs)
+        {
+            var meta = DellBiosCatalog.Find(kv.Key);
+            list.Add(new DellBiosLiveOption
+            {
+                Token = kv.Key,
+                CurrentValue = kv.Value,
+                Metadata = meta
+            });
+        }
+
+        // إدراج خيارات إدارة كلمتي مرور البايوس والنظام إذا كان الجهاز يدعمهما
+        if (setupPwdState.IsSupported && !parsedPairs.ContainsKey("setuppwd"))
+        {
+            list.Add(new DellBiosLiveOption
+            {
+                Token = "setuppwd",
+                CurrentValue = setupPwdState.IsSet ? "مضبوطة" : "غير مضبوطة",
+                Metadata = DellBiosCatalog.Find("setuppwd")
+            });
+        }
+
+        if (sysPwdState.IsSupported && !parsedPairs.ContainsKey("syspwd"))
+        {
+            list.Add(new DellBiosLiveOption
+            {
+                Token = "syspwd",
+                CurrentValue = sysPwdState.IsSet ? "مضبوطة" : "غير مضبوطة",
+                Metadata = DellBiosCatalog.Find("syspwd")
+            });
+        }
+
+        return list
+            .OrderBy(o => (int)o.Category)
+            .ThenByDescending(o => o.IsCataloged)
+            .ThenBy(o => o.TitleAr, StringComparer.CurrentCulture)
+            .ToList();
+    }
+
+    public static DellOptionHelpInfo ParseOptionHelpOutput(string helpOutput, string token)
+    {
+        if (string.IsNullOrWhiteSpace(helpOutput))
+            return new DellOptionHelpInfo();
+
+        var lower = helpOutput.ToLowerInvariant();
+        bool isReadOnly = lower.Contains("read-only") ||
+                          lower.Contains("read only") ||
+                          lower.Contains("cannot be modified");
+
+        var plusValues = new List<string>();
+        var genericValues = new List<string>();
+        var descLines = new List<string>();
+
+        var lines = helpOutput.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        bool inDesc = false;
+
+        foreach (var raw in lines)
+        {
+            var line = raw.Trim();
+            if (line.Length == 0) continue;
+
+            // صيغة Dell للقيم المدعومة على الجهاز الحالي: "+enable" أو "+ahci" (بينما "-" تعني غير مدعوم على هذا الجهاز)
+            var plusMatch = Regex.Match(line, @"^\+\s*([A-Za-z0-9_\-\.]+)\b");
+            if (plusMatch.Success)
+            {
+                var v = plusMatch.Groups[1].Value.Trim();
+                if (!plusValues.Contains(v, StringComparer.OrdinalIgnoreCase))
+                    plusValues.Add(v);
+                continue;
+            }
+
+            // صيغة Usage: cctk --sataoperation=<ahci|raid|disabled> أو --fastboot=minimal|thorough|auto
+            var usageMatch = Regex.Match(
+                line,
+                $@"--?{Regex.Escape(token)}\s*=\s*<?([A-Za-z0-9_\-\.\|\s,]+)>?",
+                RegexOptions.IgnoreCase);
+            if (usageMatch.Success && usageMatch.Groups[1].Value.Contains('|'))
+            {
+                foreach (var part in usageMatch.Groups[1].Value.Split('|', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var v = part.Trim().Trim('<', '>', '[', ']');
+                    if (v.Length > 0 && !v.Contains(' ') && !genericValues.Contains(v, StringComparer.OrdinalIgnoreCase))
+                        genericValues.Add(v);
+                }
+            }
+
+            // صيغة Valid arguments: enable, disable
+            var validArgsMatch = Regex.Match(line, @"^(?:Valid\s+arguments?|Possible\s+values?)\s*:\s*(.+)$", RegexOptions.IgnoreCase);
+            if (validArgsMatch.Success)
+            {
+                foreach (var part in validArgsMatch.Groups[1].Value.Split([',', '|', '/'], StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var v = part.Trim().Trim('.');
+                    if (v.Length > 0 && !v.Contains(' ') && !genericValues.Contains(v, StringComparer.OrdinalIgnoreCase))
+                        genericValues.Add(v);
+                }
+                continue;
+            }
+
+            if (line.StartsWith("Description", StringComparison.OrdinalIgnoreCase))
+            {
+                inDesc = true;
+                int colon = line.IndexOf(':');
+                if (colon >= 0 && colon + 1 < line.Length)
+                    descLines.Add(line[(colon + 1)..].Trim());
+                continue;
+            }
+
+            if (inDesc)
+            {
+                if (line.StartsWith("Usage", StringComparison.OrdinalIgnoreCase) ||
+                    line.StartsWith("Example", StringComparison.OrdinalIgnoreCase) ||
+                    line.StartsWith("Valid", StringComparison.OrdinalIgnoreCase) ||
+                    line.StartsWith("Note", StringComparison.OrdinalIgnoreCase) ||
+                    line.StartsWith('-') || line.StartsWith('+'))
+                {
+                    inDesc = false;
+                }
+                else
+                {
+                    descLines.Add(line);
+                }
+            }
+        }
+
+        // إذا أرجعت Dell قيماً مسبوقة بعلامة + (المدعومة فعلياً على الجهاز الحالي)، نعتمدها حصراً
+        var chosenValues = plusValues.Count > 0 ? plusValues : genericValues;
+
+        return new DellOptionHelpInfo
+        {
+            SupportedValues = chosenValues,
+            Description = string.Join(" ", descLines).Trim(),
+            IsReadOnly = isReadOnly
+        };
+    }
+
+    public static DellBootOrderState ParseBootOrderOutput(string output)
+    {
+        if (string.IsNullOrWhiteSpace(output))
+            return new DellBootOrderState { IsSupported = false, RawOutput = string.Empty };
+
+        var activeList = string.Empty;
+        var items = new List<DellBootOrderItem>();
+
+        var activeMatch = Regex.Match(output, @"Active\s+Boot\s+List\s*:\s*([A-Za-z]+)", RegexOptions.IgnoreCase);
+        if (activeMatch.Success)
+            activeList = activeMatch.Groups[1].Value.Trim().ToLowerInvariant();
+
+        // أمثلة مخرجات cctk bootorder الحقيقية:
+        // BootList Type : uefi
+        // 1    UEFI   uefi.1    Enabled    Windows Boot Manager
+        // أو جدول مفصول بمسافات/Tab:
+        // DeviceType   OrderNumber   Device   Status   Description
+        var lines = output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        foreach (var raw in lines)
+        {
+            var line = raw.Trim();
+            if (line.Length == 0 ||
+                line.StartsWith("Boot", StringComparison.OrdinalIgnoreCase) ||
+                line.StartsWith("Active", StringComparison.OrdinalIgnoreCase) ||
+                line.StartsWith("Device", StringComparison.OrdinalIgnoreCase) ||
+                line.StartsWith("Order", StringComparison.OrdinalIgnoreCase) ||
+                line.StartsWith("---", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            // نمط 1: <Order> <Type> <DeviceKey> <Enabled|Disabled> <Description...>
+            var m1 = Regex.Match(line, @"^(\d+)\s+(UEFI|Legacy|HDD|USB|CDROM|Floppy|NIC)\s+([^\s]+)\s+(Enabled|Disabled)\s+(.+)$", RegexOptions.IgnoreCase);
+            if (m1.Success)
+            {
+                items.Add(new DellBootOrderItem
+                {
+                    OrderNumber = int.Parse(m1.Groups[1].Value),
+                    DeviceType = m1.Groups[2].Value.Trim(),
+                    DeviceKey = m1.Groups[3].Value.Trim(),
+                    IsEnabled = m1.Groups[4].Value.Equals("Enabled", StringComparison.OrdinalIgnoreCase),
+                    Name = m1.Groups[5].Value.Trim()
+                });
+                continue;
+            }
+
+            // نمط 2: <Type> <Order> <DeviceKey> <Enabled|Disabled> <Description...>
+            var m2 = Regex.Match(line, @"^(UEFI|Legacy)\s+(\d+)\s+([^\s]+)\s+(Enabled|Disabled)\s+(.+)$", RegexOptions.IgnoreCase);
+            if (m2.Success)
+            {
+                items.Add(new DellBootOrderItem
+                {
+                    DeviceType = m2.Groups[1].Value.Trim(),
+                    OrderNumber = int.Parse(m2.Groups[2].Value),
+                    DeviceKey = m2.Groups[3].Value.Trim(),
+                    IsEnabled = m2.Groups[4].Value.Equals("Enabled", StringComparison.OrdinalIgnoreCase),
+                    Name = m2.Groups[5].Value.Trim()
+                });
+                continue;
+            }
+
+            // نمط 3 (إصدارات أحدث): <Order> <DeviceKey> <Enabled|Disabled> <Description...>
+            var m3 = Regex.Match(line, @"^(\d+)\s+([^\s]+)\s+(Enabled|Disabled)\s+(.+)$", RegexOptions.IgnoreCase);
+            if (m3.Success)
+            {
+                items.Add(new DellBootOrderItem
+                {
+                    OrderNumber = int.Parse(m3.Groups[1].Value),
+                    DeviceType = string.IsNullOrWhiteSpace(activeList) ? "UEFI" : activeList.ToUpperInvariant(),
+                    DeviceKey = m3.Groups[2].Value.Trim(),
+                    IsEnabled = m3.Groups[3].Value.Equals("Enabled", StringComparison.OrdinalIgnoreCase),
+                    Name = m3.Groups[4].Value.Trim()
+                });
+            }
+        }
+
+        return new DellBootOrderState
+        {
+            IsSupported = items.Count > 0 || !string.IsNullOrWhiteSpace(activeList),
+            ActiveBootList = string.IsNullOrWhiteSpace(activeList) ? "uefi" : activeList,
+            Items = items.OrderBy(i => i.OrderNumber).ToList(),
+            RawOutput = output
+        };
+    }
+
+    private static string ComputeFileSha256(string filePath)
+    {
+        using var sha = SHA256.Create();
+        using var stream = File.OpenRead(filePath);
+        return Convert.ToHexString(sha.ComputeHash(stream));
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch { }
+    }
+}

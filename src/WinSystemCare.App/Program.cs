@@ -35,6 +35,7 @@ internal static class Program
         var rollbackService = new RollbackService();
         var diagnosticService = new DiagnosticReportService();
         var sessionTrackerService = new SessionChangeTrackerService(settingsStore.DataDirectory);
+        var dellBiosService = new DellBiosService();
 
         // وضع التنفيذ الصامت بالخلفية عند الاستدعاء من Windows Task Scheduler
         int runTaskIdx = Array.FindIndex(args, a => a.Equals("--run-task", StringComparison.OrdinalIgnoreCase));
@@ -78,6 +79,7 @@ internal static class Program
             rollbackService,
             diagnosticService,
             sessionTrackerService,
+            dellBiosService,
             startMinimized,
             settingsLoadResult.HasError ? settingsLoadResult.WarningMessageAr : null);
         Application.Run(mainForm);

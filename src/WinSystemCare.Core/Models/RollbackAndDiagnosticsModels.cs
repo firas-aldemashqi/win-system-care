@@ -5,7 +5,8 @@ public enum RollbackKind
     WindowsService,
     StartupEntry,
     PowerPlan,
-    Hibernation
+    Hibernation,
+    DellBios
 }
 
 public sealed class RollbackEntry

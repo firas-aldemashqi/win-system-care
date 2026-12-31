@@ -36,4 +36,7 @@ public sealed class AppSettings
 
     // دفتر الرجوع الشامل للعمليات القابلة للتراجع فقط (الحذف النهائي لا يدخل الدفتر)
     public List<RollbackEntry> RollbackJournal { get; set; } = [];
+
+    // مسار مخصص لأداة Dell Command | Configure (cctk.exe) إن اختاره المستخدم يدوياً
+    public string CustomDellCctkPath { get; set; } = string.Empty;
 }

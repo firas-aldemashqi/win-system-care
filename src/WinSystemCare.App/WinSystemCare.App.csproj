@@ -11,7 +11,7 @@
     <AssemblyName>WinSystemCare</AssemblyName>
     <Product>أداة صيانة النظام</Product>
     <Description>أداة صيانة شاملة لنظام ويندوز متوافقة مع قارئ الشاشة NVDA</Description>
-    <Version>1.5.0</Version>
+    <Version>1.6.0</Version>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>

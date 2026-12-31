@@ -27,6 +27,7 @@ public sealed class MainForm : Form
     private readonly RollbackService _rollbackService;
     private readonly DiagnosticReportService _diagnosticService;
     private readonly SessionChangeTrackerService _sessionTrackerService;
+    private readonly DellBiosService _dellBiosService;
 
     private readonly ListBox _navList;
     private readonly Panel _contentHost;
@@ -42,9 +43,13 @@ public sealed class MainForm : Form
     private readonly RamPanel _ramPanel;
     private readonly BloatwarePanel _bloatwarePanel;
     private readonly SystemHealthPanel _systemHealthPanel;
+    private readonly DellBiosPanel? _dellBiosPanel;
     private readonly SettingsSchedulerPanel _settingsPanel;
     private readonly AboutPanel _aboutPanel;
     private readonly UserControl[] _sections;
+    private readonly int _dellBiosSectionIndex = -1;
+    private readonly int _settingsSectionIndex;
+    private readonly int _aboutSectionIndex;
     private readonly string? _startupSettingsWarningAr;
 
     private DateTime _lastAutoRamRunUtc = DateTime.MinValue;
@@ -70,6 +75,7 @@ public sealed class MainForm : Form
         RollbackService rollbackService,
         DiagnosticReportService diagnosticService,
         SessionChangeTrackerService sessionTrackerService,
+        DellBiosService dellBiosService,
         bool startMinimized = false,
         string? startupSettingsWarningAr = null)
     {
@@ -89,6 +95,7 @@ public sealed class MainForm : Form
         _rollbackService = rollbackService;
         _diagnosticService = diagnosticService;
         _sessionTrackerService = sessionTrackerService;
+        _dellBiosService = dellBiosService;
         _startupSettingsWarningAr = startupSettingsWarningAr;
 
         var initialSpec = GlobalHotkeyHelper.FromSettings(_settings);
@@ -111,7 +118,7 @@ public sealed class MainForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         KeyPreview = true;
 
-        // بناء الأقسام السبعة الرئيسية
+        // بناء الأقسام الرئيسية (وقسم «بايوس ديل» يظهر حصراً على أجهزة Dell فقط)
         _dashboardPanel = new DashboardPanel(
             _ramService,
             _storageService,
@@ -137,6 +144,19 @@ public sealed class MainForm : Form
             _settingsStore,
             _logger,
             SetStatusAndAnnounce);
+
+        var dellDetection = _dellBiosService.DetectDellSystemFast();
+        if (dellDetection.IsDell)
+        {
+            _dellBiosPanel = new DellBiosPanel(
+                _dellBiosService,
+                _settings,
+                _settingsStore,
+                _rollbackService,
+                _logger,
+                SetStatusAndAnnounce);
+        }
+
         _settingsPanel = new SettingsSchedulerPanel(
             _settings,
             _settingsStore,
@@ -148,7 +168,39 @@ public sealed class MainForm : Form
             onSettingsReplaced: updated => { _ = _dashboardPanel.RefreshSummaryAsync(announce: false); });
         _aboutPanel = new AboutPanel(_updateService, _logger, SetStatusAndAnnounce, RequestCleanExitForUpdate);
 
-        _sections = [_dashboardPanel, _storagePanel, _ramPanel, _bloatwarePanel, _systemHealthPanel, _settingsPanel, _aboutPanel];
+        var sectionList = new List<UserControl>
+        {
+            _dashboardPanel,
+            _storagePanel,
+            _ramPanel,
+            _bloatwarePanel,
+            _systemHealthPanel
+        };
+        var navNames = new List<string>
+        {
+            "المعلومات",
+            "التخزين",
+            "الرام",
+            "البرامج والخدمات",
+            "النظام"
+        };
+
+        if (_dellBiosPanel != null)
+        {
+            _dellBiosSectionIndex = sectionList.Count;
+            sectionList.Add(_dellBiosPanel);
+            navNames.Add("بايوس ديل");
+        }
+
+        _settingsSectionIndex = sectionList.Count;
+        sectionList.Add(_settingsPanel);
+        navNames.Add("الإعدادات");
+
+        _aboutSectionIndex = sectionList.Count;
+        sectionList.Add(_aboutPanel);
+        navNames.Add("حول");
+
+        _sections = sectionList.ToArray();
 
         // القائمة الجانبية على يمين الشاشة فعلياً (DockStyle.Left يُعكس إلى اليمين مع RightToLeftLayout=true)
         var navPanel = new Panel
@@ -168,7 +220,7 @@ public sealed class MainForm : Form
             Font = new Font(NvdaHelper.DefaultUiFont, FontStyle.Bold)
         };
 
-        // أسماء الأقسام فقط بدون أي أرقام منطوقة في NVDA؛ والاختصارات Alt+1 إلى Alt+7 مبرمجة داخلياً
+        // أسماء الأقسام فقط بدون أي أرقام منطوقة في NVDA؛ والاختصارات Alt+1..8 مبرمجة داخلياً
         _navList = new ListBox
         {
             Dock = DockStyle.Fill,
@@ -177,16 +229,7 @@ public sealed class MainForm : Form
             AccessibleName = "الأقسام الرئيسية",
             AccessibleDescription = "تصفح الأقسام بالأسهم، واضغط Enter أو مسافة لفتح القسم المحدد"
         };
-        _navList.Items.AddRange(
-        [
-            "المعلومات",
-            "التخزين",
-            "الرام",
-            "البرامج والخدمات",
-            "النظام",
-            "الإعدادات",
-            "حول"
-        ]);
+        _navList.Items.AddRange(navNames.Cast<object>().ToArray());
         _navList.KeyDown += (_, e) =>
         {
             if ((e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) && _navList.SelectedIndex >= 0)
@@ -338,6 +381,12 @@ public sealed class MainForm : Form
             }
             else
             {
+                if (_dellBiosPanel != null && _dellBiosPanel.HasUnsavedChanges && !_dellBiosPanel.ConfirmLeaveIfUnsaved(this))
+                {
+                    e.Cancel = true;
+                    return;
+                }
+
                 UnregisterGlobalRamHotkey();
                 _silentRefreshTimer.Stop();
                 _autoRamMonitorTimer.Stop();
@@ -366,8 +415,8 @@ public sealed class MainForm : Form
 
         if (UpdateAvailableDialog.PromptDownload(this, _aboutPanel.CurrentVersion, result))
         {
-            _navList.SelectedIndex = 6;
-            ShowSection(6, moveFocusToContent: false, announce: false);
+            _navList.SelectedIndex = _aboutSectionIndex;
+            ShowSection(_aboutSectionIndex, moveFocusToContent: false, announce: false);
             await _aboutPanel.OpenUpdatesPageAndStartDownloadAsync();
         }
         else
@@ -444,7 +493,7 @@ public sealed class MainForm : Form
         }
     }
 
-    private static string BuildShortcutsHintText(GlobalHotkeyRegistrationResult status)
+    private string BuildShortcutsHintText(GlobalHotkeyRegistrationResult status)
     {
         var hotkeyLine = status switch
         {
@@ -453,7 +502,7 @@ public sealed class MainForm : Form
             _ => $"{status.ConfiguredSpec.DisplayText}: لم يُسجَّل (تعارض)"
         };
 
-        return $"اختصارات سريعة:\nEnter / مسافة: فتح القسم\nF6: تبديل القائمة والمحتوى\nAlt+1..7: فتح قسم مباشر\nCtrl+Shift+R: حالة الرام\n{hotkeyLine}";
+        return $"اختصارات سريعة:\nEnter / مسافة: فتح القسم\nF6: تبديل القائمة والمحتوى\nAlt+1..{_sections.Length}: فتح قسم مباشر\nCtrl+Shift+R: حالة الرام\n{hotkeyLine}";
     }
 
     private static string BuildTrayQuickRamMenuText(GlobalHotkeyRegistrationResult status)
@@ -472,6 +521,7 @@ public sealed class MainForm : Form
         if (keyData == (Keys.Alt | Keys.D5)) { SwitchSection(4); return true; }
         if (keyData == (Keys.Alt | Keys.D6)) { SwitchSection(5); return true; }
         if (keyData == (Keys.Alt | Keys.D7)) { SwitchSection(6); return true; }
+        if (keyData == (Keys.Alt | Keys.D8)) { SwitchSection(7); return true; }
 
         if (keyData == (Keys.Alt | Keys.Right) || keyData == Keys.Escape)
         {
@@ -537,6 +587,16 @@ public sealed class MainForm : Form
     {
         if (index < 0 || index >= _sections.Length) return;
 
+        // عند مغادرة قسم «بايوس ديل» وبداخله تعديلات غير محفوظة، ننبّه المستخدم مثل شاشة البايوس تماماً
+        if (_activeSectionIndex == _dellBiosSectionIndex &&
+            index != _dellBiosSectionIndex &&
+            _dellBiosPanel != null &&
+            !_dellBiosPanel.ConfirmLeaveIfUnsaved(this))
+        {
+            _navList.SelectedIndex = _dellBiosSectionIndex;
+            return;
+        }
+
         _activeSectionIndex = index;
         var target = _sections[index];
         if (target is INavigableSection navSection)
@@ -575,7 +635,11 @@ public sealed class MainForm : Form
         {
             _ramPanel.RefreshRamAndProcesses(announce: false);
         }
-        else if (index == 5)
+        else if (index == _dellBiosSectionIndex && _dellBiosPanel != null)
+        {
+            await _dellBiosPanel.EnsureLoadedAsync();
+        }
+        else if (index == _settingsSectionIndex)
         {
             _settingsPanel.RefreshAllViews();
         }
@@ -583,33 +647,42 @@ public sealed class MainForm : Form
 
     private async Task RefreshActiveSectionAsync()
     {
-        switch (_activeSectionIndex)
+        if (_activeSectionIndex == 0)
         {
-            case 0:
-                await _dashboardPanel.RefreshSummaryAsync(announce: true);
-                break;
-            case 1:
-                await _storagePanel.RefreshDrivesAsync();
-                SetStatusAndAnnounce("تم تحديث قائمة الأقراص في قسم التخزين.", false);
-                break;
-            case 2:
-                _ramPanel.RefreshRamAndProcesses(announce: true);
-                break;
-            case 3:
-                await _bloatwarePanel.RefreshAllAsync();
-                SetStatusAndAnnounce("تم تحديث قوائم البرامج والخدمات وبدء التشغيل.", false);
-                break;
-            case 4:
-                await _systemHealthPanel.RefreshAllAsync();
-                SetStatusAndAnnounce("تم تحديث فحص صحة الجهاز والطاقة ونقاط الاستعادة.", false);
-                break;
-            case 5:
-                _settingsPanel.RefreshAllViews();
-                SetStatusAndAnnounce("تم تحديث الإعدادات والمجدول وسجل التنفيذ.", false);
-                break;
-            case 6:
-                await _aboutPanel.CheckForUpdatesAsync(silentIfUpToDate: false);
-                break;
+            await _dashboardPanel.RefreshSummaryAsync(announce: true);
+        }
+        else if (_activeSectionIndex == 1)
+        {
+            await _storagePanel.RefreshDrivesAsync();
+            SetStatusAndAnnounce("تم تحديث قائمة الأقراص في قسم التخزين.", false);
+        }
+        else if (_activeSectionIndex == 2)
+        {
+            _ramPanel.RefreshRamAndProcesses(announce: true);
+        }
+        else if (_activeSectionIndex == 3)
+        {
+            await _bloatwarePanel.RefreshAllAsync();
+            SetStatusAndAnnounce("تم تحديث قوائم البرامج والخدمات وبدء التشغيل.", false);
+        }
+        else if (_activeSectionIndex == 4)
+        {
+            await _systemHealthPanel.RefreshAllAsync();
+            SetStatusAndAnnounce("تم تحديث فحص صحة الجهاز والطاقة ونقاط الاستعادة.", false);
+        }
+        else if (_activeSectionIndex == _dellBiosSectionIndex && _dellBiosPanel != null)
+        {
+            if (_dellBiosPanel.ConfirmLeaveIfUnsaved(this))
+                await _dellBiosPanel.EnsureLoadedAsync(forceReload: true);
+        }
+        else if (_activeSectionIndex == _settingsSectionIndex)
+        {
+            _settingsPanel.RefreshAllViews();
+            SetStatusAndAnnounce("تم تحديث الإعدادات والمجدول وسجل التنفيذ.", false);
+        }
+        else if (_activeSectionIndex == _aboutSectionIndex)
+        {
+            await _aboutPanel.CheckForUpdatesAsync(silentIfUpToDate: false);
         }
     }
 

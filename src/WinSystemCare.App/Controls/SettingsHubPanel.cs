@@ -152,6 +152,17 @@ public sealed class SettingsHubPanel : UserControl, INavigableSection
         }
     }
 
+    public void ClearSubPages()
+    {
+        _activePageIndex = -1;
+        _lastSelectedHubIndex = 0;
+        _detailView.Visible = false;
+        _hubView.Visible = true;
+        _detailContentHost.Controls.Clear();
+        _pages.Clear();
+        _hubList.Items.Clear();
+    }
+
     public async Task OpenPageAsync(int index)
     {
         if (index < 0 || index >= _pages.Count)
