@@ -31,7 +31,27 @@ public sealed class DellBiosService
     {
         "help", "h", "version", "infile", "i", "outfile", "o", "logfile", "l",
         "ovrwrt", "valsetuppwd", "valsyspwd", "valownerpwd", "xml", "report",
-        "bootorder", "activebootlist", "bootlisttype", "sequence", "enabledevice", "disabledevice"
+        "bootorder", "activebootlist", "bootlisttype", "sequence", "enabledevice", "disabledevice",
+        "s", "search", "saveconfig", "completioncode", "advsm"
+    };
+
+    private static readonly HashSet<string> ReadOnlySystemInfoTokens = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "sysname", "sysid", "sysrev", "biosver", "biosromsize", "bioscharacteristics",
+        "bioscurlang", "bioslistinstalllang", "cctkgenengver", "svctag", "uuid",
+        "mfgdate", "firstpowerondate", "reportlogotype", "cpucount", "cpuspeed",
+        "hddinfo", "lastbiosupdate", "mem", "minsizeofcontigmem", "tpmclear"
+    };
+
+    private static readonly HashSet<string> PasswordTokens = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "setuppwd", "syspwd", "hddpwd"
+    };
+
+    private static readonly JsonSerializerOptions CacheJsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNameCaseInsensitive = true
     };
 
     private static HttpClient CreateHttpClient()
@@ -427,11 +447,12 @@ public sealed class DellBiosService
     }
 
     /// <summary>
-    /// يقرأ جميع خيارات البايوس المدعومة فعلياً على هذا الجهاز فقط من cctk.exe، مع ترتيب الإقلاع وحالة كلمات المرور.
-    /// أي خيار غير مدعوم على هذا الجهاز لا يُدرج إطلاقاً — تماماً مثل شاشة البايوس الحقيقية.
+    /// يقرأ جميع خيارات البايوس المدعومة فعلياً على هذا الجهاز بصرامة (عبر دمج cctk -o مع cctk -h والاستعلام المباشر)،
+    /// مع جلب القيم المتاحة للقوائم المنسدلة لكل خيار، وترتيب الإقلاع، وحالة كلمات المرور.
     /// </summary>
     public async Task<DellBiosScanResult> ReadLiveBiosAsync(
         string cctkExePath,
+        IProgress<DellBiosScanProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
         if (!OperatingSystem.IsWindows())
@@ -457,6 +478,7 @@ public sealed class DellBiosService
 
         try
         {
+            progress?.Report(new DellBiosScanProgress { StageAr = "جاري قراءة معلومات الجهاز وإصدار أداة ديل..." });
             var sysInfo = await DetectDellSystemFullAsync(cancellationToken);
 
             // 1. نسخة الأداة
@@ -464,7 +486,8 @@ public sealed class DellBiosService
                 cctkExePath, ["--version"], cancellationToken, timeoutMs: 20_000, workingDirectory: workingDir);
             var cctkVersion = ParseCctkVersion(verRes.StandardOutput);
 
-            // 2. تصدير جميع خيارات البايوس المدعومة فعلياً على هذا الجهاز في عملية واحدة سريعة
+            // 2. تصدير خيارات البايوس الأساسية عبر cctk -o
+            progress?.Report(new DellBiosScanProgress { StageAr = "جاري قراءة الإعدادات الأساسية من البايوس..." });
             var dumpRes = await ProcessRunner.RunWithArgumentListAsync(
                 cctkExePath, ["-o", tempIni], cancellationToken, timeoutMs: 45_000, workingDirectory: workingDir);
 
@@ -476,6 +499,7 @@ public sealed class DellBiosService
                     Success = false,
                     SystemInfo = sysInfo,
                     CctkVersion = cctkVersion,
+                    CctkExePath = cctkExePath,
                     MessageAr = $"تعذرت قراءة إعدادات البايوس من أداة ديل: {err}"
                 };
             }
@@ -483,28 +507,116 @@ public sealed class DellBiosService
             var iniContent = await File.ReadAllTextAsync(tempIni, cancellationToken);
             var parsedPairs = ParseOutfileIni(iniContent);
 
-            // 3. فحص حالة كلمتي مرور البايوس والنظام (مضبوطة أم لا)
-            var setupPwdStatus = await QueryPasswordStateAsync(cctkExePath, workingDir, "--setuppwd", cancellationToken);
-            var sysPwdStatus = await QueryPasswordStateAsync(cctkExePath, workingDir, "--syspwd", cancellationToken);
+            // 3. الاكتشاف الصارم: قراءة قائمة جميع الأوامر المدعومة فعلياً من cctk -h
+            progress?.Report(new DellBiosScanProgress { StageAr = "جاري فحص القائمة الشاملة للخيارات المتوافقة مع جهازك (cctk -h)..." });
+            var helpListRes = await ProcessRunner.RunWithArgumentListAsync(
+                cctkExePath, ["-h"], cancellationToken, timeoutMs: 20_000, workingDirectory: workingDir);
+            var (helpEditableTokens, helpReadOnlyTokens) = ParseHelpCommandList(
+                helpListRes.StandardOutput + "\n" + helpListRes.StandardError);
 
-            // 4. قراءة ترتيب الإقلاع الحي
+            // استبعاد أي خيار أعلنت Dell أنه للقراءة فقط من معلومات النظام (مثل SvcTag*)
+            foreach (var ro in helpReadOnlyTokens)
+            {
+                if (ReadOnlySystemInfoTokens.Contains(ro))
+                    parsedPairs.Remove(ro);
+            }
+
+            // استعلام مباشر عن أي خيار قابل للتعديل ظهر في cctk -h ولم يظهر في cctk -o
+            var discoveredFromHelp = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var missingEditableTokens = helpEditableTokens
+                .Where(t => !parsedPairs.ContainsKey(t) &&
+                            !PasswordTokens.Contains(t) &&
+                            !t.Equals("restorebiossettings", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            if (missingEditableTokens.Count > 0)
+            {
+                progress?.Report(new DellBiosScanProgress
+                {
+                    StageAr = $"جاري التحقق من {missingEditableTokens.Count} خيار إضافي لم يظهر في التصدير الأساسي..."
+                });
+
+                foreach (var token in missingEditableTokens)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var qRes = await ProcessRunner.RunWithArgumentListAsync(
+                        cctkExePath, [$"--{token}"], cancellationToken, timeoutMs: 10_000, workingDirectory: workingDir);
+                    var qVal = ParseDirectQueryValue(qRes.StandardOutput + "\n" + qRes.StandardError, token);
+                    if (qVal != null)
+                    {
+                        parsedPairs[token] = qVal;
+                        discoveredFromHelp.Add(token);
+                    }
+                }
+            }
+
+            // 4. فحص كلمات المرور (SetupPwd / SysPwd / HddPwd) مع الاعتماد على cctk -h أيضاً
+            var setupPwdStatus = await QueryPasswordStateAsync(
+                cctkExePath, workingDir, "--setuppwd",
+                listedInHelp: helpEditableTokens.Contains("setuppwd", StringComparer.OrdinalIgnoreCase),
+                cancellationToken);
+            var sysPwdStatus = await QueryPasswordStateAsync(
+                cctkExePath, workingDir, "--syspwd",
+                listedInHelp: helpEditableTokens.Contains("syspwd", StringComparer.OrdinalIgnoreCase),
+                cancellationToken);
+            var hddPwdStatus = await QueryPasswordStateAsync(
+                cctkExePath, workingDir, "--hddpwd",
+                listedInHelp: helpEditableTokens.Contains("hddpwd", StringComparer.OrdinalIgnoreCase),
+                cancellationToken);
+
+            // 5. قراءة ترتيب الإقلاع الحي (مع بديل uefi / legacy وملف INI عند فراغ الجدول الافتراضي)
+            progress?.Report(new DellBiosScanProgress { StageAr = "جاري قراءة ترتيب أجهزة الإقلاع..." });
             var bootOrderRes = await ProcessRunner.RunWithArgumentListAsync(
                 cctkExePath, ["bootorder"], cancellationToken, timeoutMs: 20_000, workingDirectory: workingDir);
             var bootOrder = ParseBootOrderOutput(bootOrderRes.StandardOutput);
 
-            // 5. بناء قائمة الخيارات الحية المدعومة فقط على هذا الجهاز
-            var options = BuildLiveOptions(parsedPairs, setupPwdStatus, sysPwdStatus);
+            if (bootOrder.Items.Count == 0)
+            {
+                var uefiBootRes = await ProcessRunner.RunWithArgumentListAsync(
+                    cctkExePath, ["bootorder", "--bootlisttype=uefi"], cancellationToken, timeoutMs: 15_000, workingDirectory: workingDir);
+                var uefiBoot = ParseBootOrderOutput(uefiBootRes.StandardOutput);
+                if (uefiBoot.Items.Count > 0)
+                {
+                    bootOrder = uefiBoot;
+                }
+                else
+                {
+                    var legacyBootRes = await ProcessRunner.RunWithArgumentListAsync(
+                        cctkExePath, ["bootorder", "--bootlisttype=legacy"], cancellationToken, timeoutMs: 15_000, workingDirectory: workingDir);
+                    var legacyBoot = ParseBootOrderOutput(legacyBootRes.StandardOutput);
+                    if (legacyBoot.Items.Count > 0)
+                        bootOrder = legacyBoot;
+                }
+            }
 
+            if (bootOrder.Items.Count == 0)
+            {
+                var iniBootFallback = ParseBootOrderFromIniFallback(iniContent);
+                if (iniBootFallback.IsSupported)
+                    bootOrder = iniBootFallback;
+            }
+
+            // 6. بناء قائمة الخيارات الحية مرتبة حسب ترتيب شاشة البايوس
+            var options = BuildLiveOptions(parsedPairs, setupPwdStatus, sysPwdStatus, hddPwdStatus, discoveredFromHelp);
+
+            // 7. تجهيز القيم المتاحة للقوائم المنسدلة لكل خيار مسبقاً وحفظها في الذاكرة المؤقتة
+            await PreloadAllSupportedValuesAsync(cctkExePath, options, progress, cancellationToken);
+
+            var scanTime = DateTimeOffset.UtcNow;
             return new DellBiosScanResult
             {
                 Success = true,
                 SystemInfo = sysInfo,
                 CctkVersion = cctkVersion,
+                CctkExePath = cctkExePath,
+                ScannedAtUtc = scanTime,
+                LoadedFromCache = false,
+                DiscoveredFromHelpCount = discoveredFromHelp.Count,
                 IsSetupPasswordSet = setupPwdStatus.IsSet,
                 IsSystemPasswordSet = sysPwdStatus.IsSet,
                 Options = options,
                 BootOrder = bootOrder,
-                MessageAr = $"تمت قراءة {options.Count} خياراً مدعوماً فعلياً من بايوس جهازك ({sysInfo.Model})."
+                MessageAr = $"تم فحص وقراءة {options.Count} إعداداً متوافقاً من بايوس جهازك ({sysInfo.Model}) وتجهيز جميع القوائم المنسدلة."
             };
         }
         catch (Exception ex)
@@ -521,10 +633,80 @@ public sealed class DellBiosService
         }
     }
 
-    private static async Task<(bool IsSupported, bool IsSet)> QueryPasswordStateAsync(
+    private async Task PreloadAllSupportedValuesAsync(
+        string cctkExePath,
+        List<DellBiosLiveOption> options,
+        IProgress<DellBiosScanProgress>? progress,
+        CancellationToken cancellationToken)
+    {
+        var needHelpQuery = new List<DellBiosLiveOption>();
+
+        foreach (var opt in options)
+        {
+            if (opt.IsReadOnly || opt.ValueKind == DellBiosValueKind.Password || opt.ValueKind == DellBiosValueKind.FreeText)
+            {
+                opt.IsSupportedValuesLoaded = true;
+                continue;
+            }
+
+            if (opt.ValueKind == DellBiosValueKind.PrimaryBatteryCharge)
+            {
+                opt.SupportedValues = opt.Metadata?.CommonValues.ToList()
+                    ?? ["Adaptive", "Standard", "ExpressCharge", "PrimAcUse", "Custom"];
+                opt.IsSupportedValuesLoaded = true;
+                continue;
+            }
+
+            if (opt.ValueKind == DellBiosValueKind.NumericRange &&
+                opt.Metadata?.RangeMin is int min &&
+                opt.Metadata?.RangeMax is int max)
+            {
+                opt.SupportedValues = BuildRangeValues(min, max, opt.Metadata.RangeStep, opt.CurrentValue);
+                opt.IsSupportedValuesLoaded = true;
+                continue;
+            }
+
+            needHelpQuery.Add(opt);
+        }
+
+        if (needHelpQuery.Count == 0)
+            return;
+
+        int total = needHelpQuery.Count;
+        int done = 0;
+        using var gate = new SemaphoreSlim(4, 4);
+
+        var tasks = needHelpQuery.Select(async opt =>
+        {
+            await gate.WaitAsync(cancellationToken);
+            try
+            {
+                await LoadOptionHelpAsync(cctkExePath, opt, cancellationToken);
+                int current = Interlocked.Increment(ref done);
+                if (current == 1 || current == total || current % 10 == 0)
+                {
+                    progress?.Report(new DellBiosScanProgress
+                    {
+                        StageAr = $"جاري تجهيز القيم المتاحة للقوائم المنسدلة ({current} من {total})...",
+                        Completed = current,
+                        Total = total
+                    });
+                }
+            }
+            finally
+            {
+                gate.Release();
+            }
+        });
+
+        await Task.WhenAll(tasks);
+    }
+
+    private static async Task<(bool IsSupported, bool IsSet, string StatusAr)> QueryPasswordStateAsync(
         string cctkExePath,
         string? workingDir,
         string tokenArg,
+        bool listedInHelp,
         CancellationToken cancellationToken)
     {
         try
@@ -534,24 +716,29 @@ public sealed class DellBiosService
             var combined = (res.StandardOutput + "\n" + res.StandardError).ToLowerInvariant();
 
             if (combined.Contains("not supported") || combined.Contains("not available"))
-                return (false, false);
+                return (false, false, "غير مدعومة");
 
             if (combined.Contains("is not set") || combined.Contains("not set"))
-                return (true, false);
+                return (true, false, "غير مضبوطة");
 
             if (combined.Contains("is set") || combined.Contains("password is set"))
-                return (true, true);
+                return (true, true, "مضبوطة");
 
-            return (res.Success, false);
+            if (combined.Contains("requires an argument") || listedInHelp)
+                return (true, false, "مدعومة (تُدار عبر نافذة كلمة المرور)");
+
+            return (res.Success, false, res.Success ? "غير مضبوطة" : "غير مدعومة");
         }
         catch
         {
-            return (false, false);
+            return listedInHelp
+                ? (true, false, "مدعومة (تُدار عبر نافذة كلمة المرور)")
+                : (false, false, "غير مدعومة");
         }
     }
 
     /// <summary>
-    /// يجلب القيم المدعومة فعلياً والوصف الدقيق لخيار واحد عند اختياره (cctk.exe -h --token) ويخزّنها مؤقتاً بالجلسة.
+    /// يجلب القيم المدعومة فعلياً والوصف الدقيق لخيار واحد (cctk.exe -h --token) ويخزّنها في الخيار.
     /// </summary>
     public async Task<DellOptionHelpInfo> LoadOptionHelpAsync(
         string cctkExePath,
@@ -568,16 +755,23 @@ public sealed class DellBiosService
             };
         }
 
+        if (option.ValueKind == DellBiosValueKind.NumericRange &&
+            option.Metadata?.RangeMin is int metaMin &&
+            option.Metadata?.RangeMax is int metaMax)
+        {
+            option.SupportedValues = BuildRangeValues(metaMin, metaMax, option.Metadata.RangeStep, option.CurrentValue);
+            option.IsSupportedValuesLoaded = true;
+            return new DellOptionHelpInfo
+            {
+                SupportedValues = option.SupportedValues,
+                RangeMin = metaMin,
+                RangeMax = metaMax
+            };
+        }
+
         if (!OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(cctkExePath) || !File.Exists(cctkExePath))
         {
-            var fallbackValues = option.Metadata?.CommonValues.ToList() ?? [];
-            if (!string.IsNullOrWhiteSpace(option.CurrentValue) &&
-                fallbackValues.Count > 0 &&
-                !fallbackValues.Contains(option.CurrentValue, StringComparer.OrdinalIgnoreCase))
-            {
-                fallbackValues.Insert(0, option.CurrentValue);
-            }
-
+            var fallbackValues = InferFallbackValues(option.CurrentValue, option.Metadata);
             option.SupportedValues = fallbackValues;
             option.IsSupportedValuesLoaded = true;
             return new DellOptionHelpInfo { SupportedValues = fallbackValues };
@@ -591,12 +785,22 @@ public sealed class DellBiosService
 
             var help = ParseOptionHelpOutput(res.StandardOutput + "\n" + res.StandardError, option.Token);
 
-            var finalValues = help.SupportedValues.Count > 0
-                ? help.SupportedValues
-                : (option.Metadata?.CommonValues.ToList() ?? []);
+            List<string> finalValues;
+            if (help.SupportedValues.Count > 0)
+            {
+                finalValues = [.. help.SupportedValues];
+            }
+            else if (help.RangeMin is int hMin && help.RangeMax is int hMax && hMax >= hMin && (hMax - hMin) <= 101)
+            {
+                finalValues = BuildRangeValues(hMin, hMax, 1, option.CurrentValue);
+            }
+            else
+            {
+                finalValues = InferFallbackValues(option.CurrentValue, option.Metadata);
+            }
 
             if (!string.IsNullOrWhiteSpace(option.CurrentValue) &&
-                option.ValueKind == DellBiosValueKind.EnumChoice &&
+                option.ValueKind is DellBiosValueKind.EnumChoice or DellBiosValueKind.NumericRange &&
                 finalValues.Count > 0 &&
                 !finalValues.Contains(option.CurrentValue, StringComparer.OrdinalIgnoreCase))
             {
@@ -612,9 +816,139 @@ public sealed class DellBiosService
         }
         catch
         {
-            option.SupportedValues = option.Metadata?.CommonValues.ToList() ?? [];
+            option.SupportedValues = InferFallbackValues(option.CurrentValue, option.Metadata);
             option.IsSupportedValuesLoaded = true;
             return new DellOptionHelpInfo { SupportedValues = option.SupportedValues };
+        }
+    }
+
+    // ==================== الذاكرة المؤقتة الدائمة على القرص (DellBiosCache.json) ====================
+
+    public static string GetCacheFilePath(string dataDirectory)
+        => Path.Combine(dataDirectory, "DellBiosCache.json");
+
+    public static void SaveScanCache(string dataDirectory, DellBiosScanResult scan)
+    {
+        if (string.IsNullOrWhiteSpace(dataDirectory) || !scan.Success)
+            return;
+
+        try
+        {
+            Directory.CreateDirectory(dataDirectory);
+            var doc = new DellBiosCacheDocument
+            {
+                SchemaVersion = 1,
+                ScannedAtUtc = scan.ScannedAtUtc,
+                SystemInfo = scan.SystemInfo,
+                CctkVersion = scan.CctkVersion,
+                CctkExePath = scan.CctkExePath,
+                IsSetupPasswordSet = scan.IsSetupPasswordSet,
+                IsSystemPasswordSet = scan.IsSystemPasswordSet,
+                DiscoveredFromHelpCount = scan.DiscoveredFromHelpCount,
+                BootOrder = scan.BootOrder.Clone(),
+                Options = scan.Options.Select(o => new DellBiosCachedOption
+                {
+                    Token = o.Token,
+                    CurrentValue = o.CurrentValue,
+                    SupportedValues = [.. o.SupportedValues],
+                    IsSupportedValuesLoaded = o.IsSupportedValuesLoaded,
+                    RawHelpDescription = o.RawHelpDescription,
+                    DetectedReadOnlyFromHelp = o.DetectedReadOnlyFromHelp,
+                    DiscoveredFromHelp = o.DiscoveredFromHelp
+                }).ToList()
+            };
+
+            var cachePath = GetCacheFilePath(dataDirectory);
+            var tmpPath = cachePath + ".tmp";
+            var json = JsonSerializer.Serialize(doc, CacheJsonOptions);
+            File.WriteAllText(tmpPath, json, Encoding.UTF8);
+            File.Move(tmpPath, cachePath, overwrite: true);
+        }
+        catch
+        {
+            // فشل حفظ الذاكرة المؤقتة لا يجب أن يوقف عمل القسم أبداً
+        }
+    }
+
+    public static DellBiosScanResult? TryLoadScanCache(
+        string dataDirectory,
+        string? expectedCctkExePath = null,
+        DellSystemDetectionResult? currentSystemInfo = null)
+    {
+        try
+        {
+            var cachePath = GetCacheFilePath(dataDirectory);
+            if (!File.Exists(cachePath))
+                return null;
+
+            var json = File.ReadAllText(cachePath, Encoding.UTF8);
+            var doc = JsonSerializer.Deserialize<DellBiosCacheDocument>(json, CacheJsonOptions);
+            if (doc == null || doc.SchemaVersion != 1 || doc.Options.Count == 0)
+                return null;
+
+            if (currentSystemInfo != null &&
+                !string.IsNullOrWhiteSpace(currentSystemInfo.Model) &&
+                !string.IsNullOrWhiteSpace(doc.SystemInfo.Model) &&
+                !currentSystemInfo.Model.Equals(doc.SystemInfo.Model, StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            if (currentSystemInfo != null &&
+                !string.IsNullOrWhiteSpace(currentSystemInfo.BiosVersion) &&
+                !string.IsNullOrWhiteSpace(doc.SystemInfo.BiosVersion) &&
+                !currentSystemInfo.BiosVersion.Equals(doc.SystemInfo.BiosVersion, StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            var options = doc.Options
+                .Where(o => !string.IsNullOrWhiteSpace(o.Token))
+                .Select(o =>
+                {
+                    var meta = DellBiosCatalog.Find(o.Token);
+                    var values = o.SupportedValues.Count > 0
+                        ? o.SupportedValues
+                        : InferFallbackValues(o.CurrentValue, meta);
+
+                    return new DellBiosLiveOption
+                    {
+                        Token = o.Token,
+                        CurrentValue = o.CurrentValue,
+                        SupportedValues = values,
+                        IsSupportedValuesLoaded = o.IsSupportedValuesLoaded || values.Count > 0,
+                        RawHelpDescription = o.RawHelpDescription,
+                        DetectedReadOnlyFromHelp = o.DetectedReadOnlyFromHelp,
+                        DiscoveredFromHelp = o.DiscoveredFromHelp,
+                        Metadata = meta
+                    };
+                })
+                .OrderBy(o => (int)o.Category)
+                .ThenBy(o => o.DisplayOrder)
+                .ThenByDescending(o => o.IsCataloged)
+                .ThenBy(o => o.TitleAr, StringComparer.CurrentCulture)
+                .ToList();
+
+            var localTime = doc.ScannedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+            return new DellBiosScanResult
+            {
+                Success = true,
+                SystemInfo = doc.SystemInfo,
+                CctkVersion = doc.CctkVersion,
+                CctkExePath = string.IsNullOrWhiteSpace(expectedCctkExePath) ? doc.CctkExePath : expectedCctkExePath,
+                ScannedAtUtc = doc.ScannedAtUtc,
+                LoadedFromCache = true,
+                DiscoveredFromHelpCount = doc.DiscoveredFromHelpCount,
+                IsSetupPasswordSet = doc.IsSetupPasswordSet,
+                IsSystemPasswordSet = doc.IsSystemPasswordSet,
+                Options = options,
+                BootOrder = doc.BootOrder.Clone(),
+                MessageAr = $"تم عرض {options.Count} إعداداً متوافقاً من النتائج المحفوظة (آخر فحص: {localTime}). اضغط «إعادة تحميل الإعدادات المتوافقة» للتحديث من البايوس."
+            };
+        }
+        catch
+        {
+            return null;
         }
     }
 
@@ -933,7 +1267,7 @@ public sealed class DellBiosService
             var key = line[..eq].Trim();
             var value = line[(eq + 1)..].Trim();
 
-            if (key.Length == 0 || CliMetaTokens.Contains(key))
+            if (key.Length == 0 || CliMetaTokens.Contains(key) || ReadOnlySystemInfoTokens.Contains(key))
                 continue;
 
             result[key] = value;
@@ -942,10 +1276,161 @@ public sealed class DellBiosService
         return result;
     }
 
+    /// <summary>
+    /// يحلّل مخرجات cctk -h لاستخراج كل الخيارات القابلة للتعديل (--Token) وخيارات القراءة فقط (--Token*).
+    /// </summary>
+    public static (List<string> EditableTokens, List<string> ReadOnlyTokens) ParseHelpCommandList(string helpOutput)
+    {
+        var editable = new List<string>();
+        var readOnly = new List<string>();
+        if (string.IsNullOrWhiteSpace(helpOutput))
+            return (editable, readOnly);
+
+        var seenEditable = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenReadOnly = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (Match m in Regex.Matches(helpOutput, @"--([A-Za-z][A-Za-z0-9_]+)(\*?)"))
+        {
+            var token = m.Groups[1].Value.Trim();
+            bool isReadOnly = m.Groups[2].Value == "*";
+
+            if (token.Length == 0 || CliMetaTokens.Contains(token))
+                continue;
+
+            if (isReadOnly)
+            {
+                if (seenReadOnly.Add(token))
+                    readOnly.Add(token);
+            }
+            else
+            {
+                if (seenEditable.Add(token))
+                    editable.Add(token);
+            }
+        }
+
+        return (editable, readOnly);
+    }
+
+    /// <summary>
+    /// يستخرج قيمة خيار واحد من ناتج الاستعلام المباشر (cctk --token) إن كان مدعوماً.
+    /// </summary>
+    public static string? ParseDirectQueryValue(string output, string token)
+    {
+        if (string.IsNullOrWhiteSpace(output) || string.IsNullOrWhiteSpace(token))
+            return null;
+
+        var lower = output.ToLowerInvariant();
+        if (lower.Contains("not available") ||
+            lower.Contains("not supported") ||
+            lower.Contains("usage error") ||
+            lower.Contains("requires an argument"))
+        {
+            return null;
+        }
+
+        var lines = output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        foreach (var raw in lines)
+        {
+            var line = raw.Trim();
+            int eq = line.IndexOf('=');
+            if (eq <= 0)
+                continue;
+
+            var key = line[..eq].Trim();
+            if (key.Equals(token, StringComparison.OrdinalIgnoreCase))
+                return line[(eq + 1)..].Trim();
+        }
+
+        return null;
+    }
+
+    public static List<string> BuildRangeValues(int min, int max, int step = 1, string? currentValue = null)
+    {
+        if (step <= 0) step = 1;
+        var list = new List<string>();
+        for (int v = min; v <= max; v += step)
+            list.Add(v.ToString());
+
+        if (!string.IsNullOrWhiteSpace(currentValue) &&
+            !list.Contains(currentValue.Trim(), StringComparer.OrdinalIgnoreCase))
+        {
+            list.Insert(0, currentValue.Trim());
+        }
+
+        return list;
+    }
+
+    public static List<string> InferFallbackValues(string? currentValue, DellBiosOptionMetadata? meta)
+    {
+        if (meta != null)
+        {
+            if (meta.ValueKind == DellBiosValueKind.NumericRange &&
+                meta.RangeMin is int min && meta.RangeMax is int max)
+            {
+                return BuildRangeValues(min, max, meta.RangeStep, currentValue);
+            }
+
+            if (meta.CommonValues.Count > 0)
+            {
+                var list = meta.CommonValues.ToList();
+                if (!string.IsNullOrWhiteSpace(currentValue) &&
+                    meta.ValueKind == DellBiosValueKind.EnumChoice &&
+                    !list.Contains(currentValue.Trim(), StringComparer.OrdinalIgnoreCase))
+                {
+                    list.Insert(0, currentValue.Trim());
+                }
+                return list;
+            }
+        }
+
+        var trimmed = (currentValue ?? string.Empty).Trim();
+        if (trimmed.Equals("Enabled", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Equals("Disabled", StringComparison.OrdinalIgnoreCase))
+            return ["Enabled", "Disabled"];
+
+        if (trimmed.Equals("Enable", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Equals("Disable", StringComparison.OrdinalIgnoreCase))
+            return ["Enable", "Disable"];
+
+        if (trimmed.Equals("On", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Equals("Off", StringComparison.OrdinalIgnoreCase))
+            return ["On", "Off"];
+
+        if (trimmed.Equals("Yes", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Equals("No", StringComparison.OrdinalIgnoreCase))
+            return ["Yes", "No"];
+
+        if (trimmed.Equals("Keep", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Equals("Clear", StringComparison.OrdinalIgnoreCase))
+            return ["Keep", "Clear"];
+
+        if (trimmed.Equals("Lock", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Equals("Unlock", StringComparison.OrdinalIgnoreCase))
+            return ["Lock", "Unlock"];
+
+        return string.IsNullOrWhiteSpace(trimmed) ? [] : [trimmed];
+    }
+
     public static List<DellBiosLiveOption> BuildLiveOptions(
         IReadOnlyDictionary<string, string> parsedPairs,
         (bool IsSupported, bool IsSet) setupPwdState,
         (bool IsSupported, bool IsSet) sysPwdState)
+    {
+        return BuildLiveOptions(
+            parsedPairs,
+            (setupPwdState.IsSupported, setupPwdState.IsSet, setupPwdState.IsSet ? "مضبوطة" : "غير مضبوطة"),
+            (sysPwdState.IsSupported, sysPwdState.IsSet, sysPwdState.IsSet ? "مضبوطة" : "غير مضبوطة"),
+            (false, false, "غير مدعومة"),
+            null);
+    }
+
+    public static List<DellBiosLiveOption> BuildLiveOptions(
+        IReadOnlyDictionary<string, string> parsedPairs,
+        (bool IsSupported, bool IsSet, string StatusAr) setupPwdState,
+        (bool IsSupported, bool IsSet, string StatusAr) sysPwdState,
+        (bool IsSupported, bool IsSet, string StatusAr) hddPwdState,
+        IReadOnlySet<string>? discoveredFromHelp)
     {
         var list = new List<DellBiosLiveOption>();
 
@@ -956,17 +1441,19 @@ public sealed class DellBiosService
             {
                 Token = kv.Key,
                 CurrentValue = kv.Value,
+                DiscoveredFromHelp = discoveredFromHelp?.Contains(kv.Key) ?? false,
                 Metadata = meta
             });
         }
 
-        // إدراج خيارات إدارة كلمتي مرور البايوس والنظام إذا كان الجهاز يدعمهما
+        // إدراج خيارات إدارة كلمات مرور البايوس والنظام والقرص إذا كان الجهاز يدعمها
         if (setupPwdState.IsSupported && !parsedPairs.ContainsKey("setuppwd"))
         {
             list.Add(new DellBiosLiveOption
             {
                 Token = "setuppwd",
-                CurrentValue = setupPwdState.IsSet ? "مضبوطة" : "غير مضبوطة",
+                CurrentValue = setupPwdState.StatusAr,
+                DiscoveredFromHelp = true,
                 Metadata = DellBiosCatalog.Find("setuppwd")
             });
         }
@@ -976,13 +1463,26 @@ public sealed class DellBiosService
             list.Add(new DellBiosLiveOption
             {
                 Token = "syspwd",
-                CurrentValue = sysPwdState.IsSet ? "مضبوطة" : "غير مضبوطة",
+                CurrentValue = sysPwdState.StatusAr,
+                DiscoveredFromHelp = true,
                 Metadata = DellBiosCatalog.Find("syspwd")
+            });
+        }
+
+        if (hddPwdState.IsSupported && !parsedPairs.ContainsKey("hddpwd"))
+        {
+            list.Add(new DellBiosLiveOption
+            {
+                Token = "hddpwd",
+                CurrentValue = hddPwdState.StatusAr,
+                DiscoveredFromHelp = true,
+                Metadata = DellBiosCatalog.Find("hddpwd")
             });
         }
 
         return list
             .OrderBy(o => (int)o.Category)
+            .ThenBy(o => o.DisplayOrder)
             .ThenByDescending(o => o.IsCataloged)
             .ThenBy(o => o.TitleAr, StringComparer.CurrentCulture)
             .ToList();
@@ -1001,9 +1501,12 @@ public sealed class DellBiosService
         var plusValues = new List<string>();
         var genericValues = new List<string>();
         var descLines = new List<string>();
+        int? rangeMin = null;
+        int? rangeMax = null;
 
         var lines = helpOutput.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
         bool inDesc = false;
+        bool inArgumentsBlock = false;
 
         foreach (var raw in lines)
         {
@@ -1011,7 +1514,7 @@ public sealed class DellBiosService
             if (line.Length == 0) continue;
 
             // صيغة Dell للقيم المدعومة على الجهاز الحالي: "+enable" أو "+ahci" (بينما "-" تعني غير مدعوم على هذا الجهاز)
-            var plusMatch = Regex.Match(line, @"^\+\s*([A-Za-z0-9_\-\.]+)\b");
+            var plusMatch = Regex.Match(line, @"^\+\s*([A-Za-z0-9_\-\.:]+)\b");
             if (plusMatch.Success)
             {
                 var v = plusMatch.Groups[1].Value.Trim();
@@ -1035,17 +1538,63 @@ public sealed class DellBiosService
                 }
             }
 
-            // صيغة Valid arguments: enable, disable
-            var validArgsMatch = Regex.Match(line, @"^(?:Valid\s+arguments?|Possible\s+values?)\s*:\s*(.+)$", RegexOptions.IgnoreCase);
+            // صيغة Valid arguments: enable, disable أو Possible values: ...
+            var validArgsMatch = Regex.Match(line, @"^(?:Valid\s+arguments?|Possible\s+values?|Arguments?)\s*:\s*(.*)$", RegexOptions.IgnoreCase);
             if (validArgsMatch.Success)
             {
-                foreach (var part in validArgsMatch.Groups[1].Value.Split([',', '|', '/'], StringSplitOptions.RemoveEmptyEntries))
+                inDesc = false;
+                var rest = validArgsMatch.Groups[1].Value.Trim();
+                if (rest.Length == 0)
                 {
-                    var v = part.Trim().Trim('.');
-                    if (v.Length > 0 && !v.Contains(' ') && !genericValues.Contains(v, StringComparer.OrdinalIgnoreCase))
-                        genericValues.Add(v);
+                    inArgumentsBlock = true;
+                }
+                else
+                {
+                    inArgumentsBlock = false;
+                    foreach (var part in rest.Split([',', '|', '/'], StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        var v = part.Trim().Trim('.');
+                        if (v.Length > 0 && !v.Contains(' ') && !genericValues.Contains(v, StringComparer.OrdinalIgnoreCase))
+                            genericValues.Add(v);
+                    }
                 }
                 continue;
+            }
+
+            // استخراج مدى رقمي مثل (0 - 23) أو 15 to 100 أو <0-15>
+            if (rangeMin == null)
+            {
+                var rangeMatch = Regex.Match(line, @"(?:range|between|values?|\(|<|\[)\s*(\d{1,3})\s*(?:-|to|\.\.)\s*(\d{1,3})", RegexOptions.IgnoreCase);
+                if (rangeMatch.Success &&
+                    int.TryParse(rangeMatch.Groups[1].Value, out int rMin) &&
+                    int.TryParse(rangeMatch.Groups[2].Value, out int rMax) &&
+                    rMax > rMin && (rMax - rMin) <= 101)
+                {
+                    rangeMin = rMin;
+                    rangeMax = rMax;
+                }
+            }
+
+            if (inArgumentsBlock)
+            {
+                if (line.StartsWith("Example", StringComparison.OrdinalIgnoreCase) ||
+                    line.StartsWith("Note", StringComparison.OrdinalIgnoreCase) ||
+                    line.StartsWith("Usage", StringComparison.OrdinalIgnoreCase) ||
+                    line.StartsWith("Description", StringComparison.OrdinalIgnoreCase))
+                {
+                    inArgumentsBlock = false;
+                }
+                else
+                {
+                    var argLineMatch = Regex.Match(line, @"^([A-Za-z0-9_\-\.]+)\s*(?::|-|\s|$)");
+                    if (argLineMatch.Success)
+                    {
+                        var v = argLineMatch.Groups[1].Value.Trim();
+                        if (v.Length > 0 && !v.StartsWith('-') && !genericValues.Contains(v, StringComparer.OrdinalIgnoreCase))
+                            genericValues.Add(v);
+                    }
+                    continue;
+                }
             }
 
             if (line.StartsWith("Description", StringComparison.OrdinalIgnoreCase))
@@ -1081,7 +1630,76 @@ public sealed class DellBiosService
         {
             SupportedValues = chosenValues,
             Description = string.Join(" ", descLines).Trim(),
-            IsReadOnly = isReadOnly
+            IsReadOnly = isReadOnly,
+            RangeMin = rangeMin,
+            RangeMax = rangeMax
+        };
+    }
+
+    /// <summary>
+    /// بديل ذكي لقراءة ترتيب الإقلاع من مخرجات cctk -o إذا أرجع أمر cctk bootorder جدولاً فارغاً.
+    /// </summary>
+    public static DellBootOrderState ParseBootOrderFromIniFallback(string iniContent)
+    {
+        if (string.IsNullOrWhiteSpace(iniContent))
+            return new DellBootOrderState { IsSupported = false };
+
+        string activeList = string.Empty;
+        var items = new List<DellBootOrderItem>();
+
+        foreach (var raw in iniContent.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var line = raw.Trim();
+            if (!line.StartsWith("BootOrder=", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var payload = line["BootOrder=".Length..].Trim();
+            if (payload.StartsWith("activebootlist,", StringComparison.OrdinalIgnoreCase))
+            {
+                activeList = payload["activebootlist,".Length..].Trim().ToLowerInvariant();
+                continue;
+            }
+
+            var parts = payload.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            string deviceType = string.IsNullOrWhiteSpace(activeList) ? "UEFI" : activeList.ToUpperInvariant();
+            int order = 1;
+
+            foreach (var part in parts)
+            {
+                if (part.Equals("uefitype", StringComparison.OrdinalIgnoreCase))
+                {
+                    deviceType = "UEFI";
+                    continue;
+                }
+                if (part.Equals("legacytype", StringComparison.OrdinalIgnoreCase))
+                {
+                    deviceType = "Legacy";
+                    continue;
+                }
+
+                bool enabled = !part.StartsWith('-');
+                var key = part.TrimStart('+', '-').Trim();
+                if (key.Length == 0) continue;
+
+                items.Add(new DellBootOrderItem
+                {
+                    OrderNumber = order++,
+                    DeviceType = deviceType,
+                    DeviceKey = key,
+                    IsEnabled = enabled,
+                    Name = key.Equals("hdd", StringComparison.OrdinalIgnoreCase)
+                        ? "القرص الداخلي / نظام التشغيل (HDD / UEFI)"
+                        : key
+                });
+            }
+        }
+
+        return new DellBootOrderState
+        {
+            IsSupported = items.Count > 0 || !string.IsNullOrWhiteSpace(activeList),
+            ActiveBootList = string.IsNullOrWhiteSpace(activeList) ? "uefi" : activeList,
+            Items = items,
+            RawOutput = iniContent
         };
     }
 

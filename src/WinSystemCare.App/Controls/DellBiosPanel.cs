@@ -170,10 +170,10 @@ public sealed class DellBiosPanel : UserControl, INavigableSection
 
         var pendingBar = new GroupBox
         {
-            Text = "حفظ وتطبيق تعديلات البايوس (مثل شاشة البايوس تماماً)",
+            Text = "التحكم في إعدادات بايوس ديل (حفظ وتطبيق / إلغاء / إعادة تحميل)",
             Dock = DockStyle.Fill,
             Padding = new Padding(8, 4, 8, 4),
-            AccessibleName = "شريط حفظ وتطبيق تعديلات البايوس"
+            AccessibleName = "الشريط السفلي للتحكم في إعدادات بايوس ديل"
         };
         var barLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
         barLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -184,7 +184,7 @@ public sealed class DellBiosPanel : UserControl, INavigableSection
             Text = "لا توجد تعديلات غير محفوظة حالياً.",
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleRight,
-            AccessibleName = "ملخص التعديلات غير المحفوظة"
+            AccessibleName = "ملخص التعديلات وحالة التحميل"
         };
 
         var barBtns = new FlowLayoutPanel
@@ -195,24 +195,24 @@ public sealed class DellBiosPanel : UserControl, INavigableSection
             WrapContents = false
         };
         _applyAllBtn = NvdaHelper.CreateAccessibleButton(
-            "مراجعة وحفظ التعديلات",
-            "مراجعة جميع التعديلات المعلّقة وقراءة تحذيراتها ثم تطبيقها فعلياً على البايوس",
+            "حفظ وتطبيق التعديلات",
+            "مراجعة جميع التعديلات المعلّقة وقراءة تحذيراتها ثم حفظها وتطبيقها دفعة واحدة على البايوس",
             async (_, _) => await ReviewAndApplyAllAsync(),
-            195);
+            185);
         _applyAllBtn.Enabled = false;
 
         _discardAllBtn = NvdaHelper.CreateAccessibleButton(
-            "تجاهل التعديلات",
-            "إلغاء جميع التعديلات غير المحفوظة والعودة للقيم الحالية في البايوس",
+            "إلغاء التعديلات",
+            "تجاهل جميع التعديلات غير المحفوظة والعودة للقيم الحالية في البايوس",
             (_, _) => DiscardAllPendingChanges(announce: true),
-            145);
+            135);
         _discardAllBtn.Enabled = false;
 
         _reloadBiosBtn = NvdaHelper.CreateAccessibleButton(
-            "إعادة قراءة البايوس",
-            "قراءة جميع إعدادات البايوس مجدداً من جهازك",
+            "إعادة تحميل الإعدادات المتوافقة",
+            "إعادة فحص بايوس جهازك بالكامل وتحديث قائمة الإعدادات المتوافقة والقيم المنسدلة المحفوظة",
             async (_, _) => await RefreshLiveBiosWithGuardAsync(),
-            155);
+            230);
 
         barBtns.Controls.AddRange([_applyAllBtn, _discardAllBtn, _reloadBiosBtn]);
         barLayout.Controls.Add(_pendingSummaryLabel, 0, 0);
@@ -296,6 +296,23 @@ public sealed class DellBiosPanel : UserControl, INavigableSection
         if (_lastScan != null && _lastScan.Success && !forceReload)
             return;
 
+        // الاحتفاظ بنتائج التحميل المحفوظة على القرص وعدم إعادة الفحص إلا عند الضغط على «إعادة تحميل الإعدادات المتوافقة»
+        if (!forceReload)
+        {
+            var fastInfo = _biosService.DetectDellSystemFast();
+            var cached = DellBiosService.TryLoadScanCache(_settingsStore.DataDirectory, _cctkExePath, fastInfo);
+            if (cached != null && cached.Success)
+            {
+                _lastScan = cached;
+                _bootOrderModified = false;
+                _workingBootOrder = cached.BootOrder.Clone();
+                RebuildHubFromScan(cached);
+                UpdatePendingBar();
+                _statusCallback(cached.MessageAr, false);
+                return;
+            }
+        }
+
         await LoadLiveBiosAsync();
     }
 
@@ -305,9 +322,9 @@ public sealed class DellBiosPanel : UserControl, INavigableSection
         {
             bool ok = SafetyConfirmDialog.Confirm(
                 this,
-                "إعادة قراءة البايوس",
-                "لديك تعديلات غير محفوظة حالياً. إعادة قراءة البايوس ستلغي التعديلات غير المحفوظة.\r\nهل تريد المتابعة؟",
-                "نعم، إعادة القراءة وتجاهل غير المحفوظ");
+                "إعادة تحميل الإعدادات المتوافقة",
+                "لديك تعديلات غير محفوظة حالياً. إعادة تحميل الإعدادات المتوافقة ستلغي التعديلات غير المحفوظة.\r\nهل تريد المتابعة؟",
+                "نعم، إعادة التحميل وتجاهل غير المحفوظ");
             if (!ok)
                 return;
         }
@@ -322,11 +339,21 @@ public sealed class DellBiosPanel : UserControl, INavigableSection
 
         _isBusy = true;
         _reloadBiosBtn.Enabled = false;
-        _statusCallback("جاري قراءة جميع خيارات البايوس المدعومة فعلياً من جهازك ديل...", false);
+        _applyAllBtn.Enabled = false;
+        _discardAllBtn.Enabled = false;
+        _pendingSummaryLabel.Text = "جاري فحص وقراءة جميع الإعدادات المتوافقة من بايوس جهازك ديل...";
+        _statusCallback("جاري فحص وقراءة جميع الإعدادات المتوافقة من بايوس جهازك ديل وتجهيز القوائم المنسدلة...", false);
 
         try
         {
-            var scan = await _biosService.ReadLiveBiosAsync(_cctkExePath);
+            var progress = new Progress<DellBiosScanProgress>(p =>
+            {
+                if (IsDisposed) return;
+                _pendingSummaryLabel.Text = p.StageAr;
+                _statusCallback(p.StageAr, false);
+            });
+
+            var scan = await _biosService.ReadLiveBiosAsync(_cctkExePath, progress);
             _lastScan = scan;
             _bootOrderModified = false;
             _workingBootOrder = scan.BootOrder.Clone();
@@ -342,6 +369,9 @@ public sealed class DellBiosPanel : UserControl, INavigableSection
                 return;
             }
 
+            // حفظ نتائج الفحص والقيم المنسدلة على القرص لتبقى جاهزة في المرات القادمة دون إعادة فحص
+            DellBiosService.SaveScanCache(_settingsStore.DataDirectory, scan);
+
             RebuildHubFromScan(scan);
             UpdatePendingBar();
             _statusCallback(scan.MessageAr, false);
@@ -350,6 +380,7 @@ public sealed class DellBiosPanel : UserControl, INavigableSection
         {
             _isBusy = false;
             _reloadBiosBtn.Enabled = true;
+            UpdatePendingBar();
         }
     }
 
@@ -384,14 +415,15 @@ public sealed class DellBiosPanel : UserControl, INavigableSection
                 BuildBootOrderPage());
         }
 
-        // 4. أقسام البايوس: نُظهر فقط الأقسام التي تحتوي على خيارات مدعومة فعلياً على هذا الجهاز!
+        // 4. أقسام البايوس بترتيب شاشة بايوس ديل: نُظهر فقط الأقسام التي تحتوي على خيارات مدعومة فعلياً على هذا الجهاز
         var orderedCategories = new[]
         {
-            DellBiosCategory.PowerAndBattery,
-            DellBiosCategory.ThermalAndPerformance,
+            DellBiosCategory.BootAndStartup,
             DellBiosCategory.SystemAndPorts,
-            DellBiosCategory.WirelessAndNetwork,
+            DellBiosCategory.ThermalAndPerformance,
+            DellBiosCategory.PowerAndBattery,
             DellBiosCategory.KeyboardDisplayAndPost,
+            DellBiosCategory.WirelessAndNetwork,
             DellBiosCategory.SecurityAndPasswords,
             DellBiosCategory.AdvancedAndOther
         };
@@ -417,20 +449,22 @@ public sealed class DellBiosPanel : UserControl, INavigableSection
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 118));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 86));
 
+        var localScanTime = scan.ScannedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
         var sb = new StringBuilder();
         sb.AppendLine($"الموديل: {(string.IsNullOrWhiteSpace(scan.SystemInfo.Model) ? "جهاز Dell" : scan.SystemInfo.Model)}");
         sb.AppendLine($"إصدار البايوس: {(string.IsNullOrWhiteSpace(scan.SystemInfo.BiosVersion) ? "غير متاح" : scan.SystemInfo.BiosVersion)}");
         if (!string.IsNullOrWhiteSpace(scan.SystemInfo.ServiceTag))
             sb.AppendLine($"الرقم التسلسلي (Service Tag): {scan.SystemInfo.ServiceTag}");
         sb.AppendLine($"إصدار أداة Dell Command | Configure: {(string.IsNullOrWhiteSpace(scan.CctkVersion) ? "مثبتة" : scan.CctkVersion)}");
-        sb.AppendLine($"عدد خيارات البايوس المدعومة فعلياً على جهازك: {scan.Options.Count} خيار");
-        sb.AppendLine($"كلمة مرور إعدادات البايوس (Setup Password): {(scan.IsSetupPasswordSet ? "مضبوطة — ستحتاج لإدخالها أدناه لتطبيق التعديلات" : "غير مضبوطة")}");
-        sb.AppendLine($"كلمة مرور النظام (System Password): {(scan.IsSystemPasswordSet ? "مضبوطة" : "غير مضبوطة")}");
+        sb.AppendLine($"عدد خيارات البايوس المتوافقة مع جهازك: {scan.Options.Count} خيار{(scan.DiscoveredFromHelpCount > 0 ? $" (منها {scan.DiscoveredFromHelpCount} خياراً تم اكتشافه عبر الفحص الصارم)" : "")}");
+        sb.AppendLine($"آخر فحص للإعدادات المتوافقة: {localScanTime} {(scan.LoadedFromCache ? "(محمّلة من النتائج المحفوظة)" : "(فحص حي)")}");
+        sb.AppendLine($"كلمة مرور إعدادات البايوس (Setup Password): {(scan.IsSetupPasswordSet ? "مضبوطة — ستحتاج لإدخالها أدناه لتطبيق التعديلات" : "غير مضبوطة أو تتطلب التحقق عند التعديل")}");
+        sb.AppendLine($"كلمة مرور النظام (System Password): {(scan.IsSystemPasswordSet ? "مضبوطة" : "غير مضبوطة أو تتطلب التحقق عند التعديل")}");
         sb.AppendLine();
-        sb.AppendLine("طريقة العمل (مثل شاشة البايوس تماماً):");
-        sb.AppendLine("- تصفّح الأقسام واختر أي خيار لتجهيز القيمة الجديدة.");
-        sb.AppendLine("- لن يُكتب أي تغيير على البايوس حتى تضغط زر «مراجعة وحفظ التعديلات» بالأسفل وتؤكده.");
-        sb.AppendLine("- جميع التعديلات الحساسة تعرض لك تحذيراً صريحاً يشرح الأثر الكامل دون منعك.");
+        sb.AppendLine("طريقة العمل:");
+        sb.AppendLine("- تحتفظ الأداة بنتائج الفحص تلقائياً ولن تعيد تحميل البايوس إلا عند الضغط على «إعادة تحميل الإعدادات المتوافقة» بالأسفل.");
+        sb.AppendLine("- اختر القيمة الجديدة لكل إعداد من القائمة المنسدلة واضغط «تجهيز التعديل».");
+        sb.AppendLine("- لن يُكتب أي تغيير على البايوس حتى تضغط زر «حفظ وتطبيق التعديلات» في الشريط السفلي وتؤكده.");
 
         _overviewSummaryBox = new TextBox
         {
@@ -632,11 +666,46 @@ public sealed class DellBiosPanel : UserControl, INavigableSection
             AccessibleName = "اختيار القيمة الجديدة للخيار"
         };
 
+        // قائمتان منسدلتان لنسبتي البدء والتوقف عند اختيار وضع الشحن المخصص للبطارية (Custom:Start-Stop)
+        var customStartLabel = new Label
+        {
+            Text = "بدء الشحن:",
+            AutoSize = true,
+            Padding = new Padding(0, 7, 0, 0),
+            Visible = false
+        };
+        var customStartCombo = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Width = 78,
+            Visible = false,
+            AccessibleName = "نسبة بدء الشحن المخصص للبطارية"
+        };
+        for (int p = 50; p <= 95; p++)
+            customStartCombo.Items.Add(new ValueChoiceItem(p.ToString(), $"{p}%"));
+
+        var customStopLabel = new Label
+        {
+            Text = "إيقاف عند:",
+            AutoSize = true,
+            Padding = new Padding(0, 7, 0, 0),
+            Visible = false
+        };
+        var customStopCombo = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Width = 78,
+            Visible = false,
+            AccessibleName = "نسبة إيقاف الشحن المخصص للبطارية"
+        };
+        for (int p = 55; p <= 100; p++)
+            customStopCombo.Items.Add(new ValueChoiceItem(p.ToString(), $"{p}%"));
+
         var valueText = new TextBox
         {
             Width = 270,
             Visible = false,
-            AccessibleName = "كتابة القيمة الجديدة للخيار"
+            AccessibleName = "كتابة القيمة النصية الجديدة للخيار"
         };
 
         var stageBtn = NvdaHelper.CreateAccessibleButton(
@@ -660,13 +729,34 @@ public sealed class DellBiosPanel : UserControl, INavigableSection
             165);
         revertSinglePendingBtn.Enabled = false;
 
-        controlsRow.Controls.AddRange([valueLabel, valueCombo, valueText, stageBtn, passwordDialogBtn, revertSinglePendingBtn]);
+        controlsRow.Controls.AddRange(
+        [
+            valueLabel, valueCombo,
+            customStartLabel, customStartCombo,
+            customStopLabel, customStopCombo,
+            valueText, stageBtn, passwordDialogBtn, revertSinglePendingBtn
+        ]);
         editorLayout.Controls.Add(detailsBox, 0, 0);
         editorLayout.Controls.Add(controlsRow, 0, 1);
         editorGroup.Controls.Add(editorLayout);
 
         var displayedOptions = new List<DellBiosLiveOption>();
         DellBiosLiveOption? selectedOption = null;
+
+        void UpdateBatteryCustomVisibility()
+        {
+            bool showCustom = selectedOption?.ValueKind == DellBiosValueKind.PrimaryBatteryCharge &&
+                              valueCombo.Visible &&
+                              valueCombo.SelectedItem is ValueChoiceItem ch &&
+                              ch.RawValue.Equals("custom", StringComparison.OrdinalIgnoreCase);
+
+            customStartLabel.Visible = showCustom;
+            customStartCombo.Visible = showCustom;
+            customStopLabel.Visible = showCustom;
+            customStopCombo.Visible = showCustom;
+        }
+
+        valueCombo.SelectedIndexChanged += (_, _) => UpdateBatteryCustomVisibility();
 
         void PopulateList()
         {
@@ -742,16 +832,21 @@ public sealed class DellBiosPanel : UserControl, INavigableSection
             selectedOption = opt;
             if (opt == null)
             {
-                detailsBox.Text = "اختر أي خيار من القائمة أعلاه لقراءة شرحه الكامل وتحذيراته وتجهيز تعديله.";
+                detailsBox.Text = "اختر أي خيار من القائمة أعلاه لقراءة شرحه الكامل وتحذيراته وتجهيز تعديله من القائمة المنسدلة.";
                 valueCombo.Enabled = false;
                 valueText.Visible = false;
+                customStartLabel.Visible = false;
+                customStartCombo.Visible = false;
+                customStopLabel.Visible = false;
+                customStopCombo.Visible = false;
                 passwordDialogBtn.Visible = false;
                 stageBtn.Enabled = false;
                 revertSinglePendingBtn.Enabled = false;
                 return;
             }
 
-            if (!opt.IsSupportedValuesLoaded && !string.IsNullOrWhiteSpace(_cctkExePath) && opt.ValueKind != DellBiosValueKind.Password)
+            if (!opt.IsSupportedValuesLoaded && !string.IsNullOrWhiteSpace(_cctkExePath) &&
+                opt.ValueKind is not (DellBiosValueKind.Password or DellBiosValueKind.FreeText or DellBiosValueKind.ReadOnly))
             {
                 detailsBox.Text = $"جاري قراءة القيم المدعومة للخيار ({opt.TitleAr}) من بايوس جهازك...";
                 await _biosService.LoadOptionHelpAsync(_cctkExePath, opt);
@@ -781,8 +876,12 @@ public sealed class DellBiosPanel : UserControl, INavigableSection
             }
 
             detailsBox.Text = sb.ToString();
-
             revertSinglePendingBtn.Enabled = opt.HasPendingChange;
+
+            customStartLabel.Visible = false;
+            customStartCombo.Visible = false;
+            customStopLabel.Visible = false;
+            customStopCombo.Visible = false;
 
             if (opt.IsReadOnly)
             {
@@ -810,7 +909,73 @@ public sealed class DellBiosPanel : UserControl, INavigableSection
             stageBtn.Visible = true;
             stageBtn.Enabled = true;
 
-            if (opt.SupportedValues.Count > 0 && opt.ValueKind == DellBiosValueKind.EnumChoice)
+            if (opt.ValueKind == DellBiosValueKind.FreeText)
+            {
+                valueCombo.Visible = false;
+                valueText.Visible = true;
+                valueText.Enabled = true;
+                valueText.Text = opt.EffectiveValue;
+                return;
+            }
+
+            if (opt.ValueKind == DellBiosValueKind.PrimaryBatteryCharge)
+            {
+                valueText.Visible = false;
+                valueCombo.Visible = true;
+                valueCombo.Enabled = true;
+                valueCombo.Items.Clear();
+
+                var modes = opt.SupportedValues.Count > 0
+                    ? opt.SupportedValues
+                    : (opt.Metadata?.CommonValues.ToList() ?? ["Adaptive", "Standard", "ExpressCharge", "PrimAcUse", "Custom"]);
+
+                var eff = opt.EffectiveValue.Trim();
+                bool isCustom = eff.StartsWith("custom:", StringComparison.OrdinalIgnoreCase) ||
+                                eff.Equals("custom", StringComparison.OrdinalIgnoreCase);
+
+                int targetIdx = 0;
+                for (int i = 0; i < modes.Count; i++)
+                {
+                    var m = modes[i];
+                    valueCombo.Items.Add(new ValueChoiceItem(m, DellBiosCatalog.TranslateValueAr(m, opt.Metadata)));
+                    if ((isCustom && m.Equals("custom", StringComparison.OrdinalIgnoreCase)) ||
+                        (!isCustom && m.Equals(eff, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        targetIdx = i;
+                    }
+                }
+
+                // استخراج نسبتي البدء والإيقاف الحالية إذا كانت القيمة Custom:90-97
+                int startPct = 80;
+                int stopPct = 90;
+                if (eff.StartsWith("custom:", StringComparison.OrdinalIgnoreCase))
+                {
+                    var parts = eff["custom:".Length..].Split('-', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                    if (parts.Length == 2 &&
+                        int.TryParse(parts[0], out int sVal) &&
+                        int.TryParse(parts[1], out int eVal))
+                    {
+                        startPct = Math.Clamp(sVal, 50, 95);
+                        stopPct = Math.Clamp(eVal, 55, 100);
+                    }
+                }
+
+                SelectComboByRawValue(customStartCombo, startPct.ToString());
+                SelectComboByRawValue(customStopCombo, stopPct.ToString());
+
+                if (valueCombo.Items.Count > 0)
+                    valueCombo.SelectedIndex = targetIdx;
+
+                UpdateBatteryCustomVisibility();
+                return;
+            }
+
+            // جميع الخيارات التحريرية الأخرى (EnumChoice / NumericRange): قائمة منسدلة دوماً
+            var dropdownValues = opt.SupportedValues.Count > 0
+                ? opt.SupportedValues
+                : DellBiosService.InferFallbackValues(opt.CurrentValue, opt.Metadata);
+
+            if (dropdownValues.Count > 0)
             {
                 valueText.Visible = false;
                 valueCombo.Visible = true;
@@ -818,9 +983,9 @@ public sealed class DellBiosPanel : UserControl, INavigableSection
                 valueCombo.Items.Clear();
 
                 int targetIdx = 0;
-                for (int i = 0; i < opt.SupportedValues.Count; i++)
+                for (int i = 0; i < dropdownValues.Count; i++)
                 {
-                    var rawVal = opt.SupportedValues[i];
+                    var rawVal = dropdownValues[i];
                     var display = DellBiosCatalog.TranslateValueAr(rawVal, opt.Metadata);
                     valueCombo.Items.Add(new ValueChoiceItem(rawVal, display));
                     if (rawVal.Equals(opt.EffectiveValue, StringComparison.OrdinalIgnoreCase))
@@ -843,9 +1008,38 @@ public sealed class DellBiosPanel : UserControl, INavigableSection
             if (selectedOption == null || selectedOption.IsReadOnly)
                 return;
 
-            string newValue = valueCombo.Visible && valueCombo.SelectedItem is ValueChoiceItem choice
-                ? choice.RawValue
-                : valueText.Text.Trim();
+            string newValue;
+            if (selectedOption.ValueKind == DellBiosValueKind.PrimaryBatteryCharge &&
+                valueCombo.Visible &&
+                valueCombo.SelectedItem is ValueChoiceItem modeChoice)
+            {
+                if (modeChoice.RawValue.Equals("custom", StringComparison.OrdinalIgnoreCase))
+                {
+                    int startPct = int.TryParse((customStartCombo.SelectedItem as ValueChoiceItem)?.RawValue, out var s) ? s : 80;
+                    int stopPct = int.TryParse((customStopCombo.SelectedItem as ValueChoiceItem)?.RawValue, out var e) ? e : 90;
+                    if (stopPct < startPct + 5)
+                    {
+                        MessageBox.Show(
+                            this,
+                            "يجب أن تكون نسبة إيقاف الشحن أكبر من نسبة بدء الشحن بمقدار 5% على الأقل (مثلاً بدء 80% وإيقاف 90%).",
+                            "تنبيه حدود شحن البطارية",
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Warning);
+                        return;
+                    }
+                    newValue = $"Custom:{startPct}-{stopPct}";
+                }
+                else
+                {
+                    newValue = modeChoice.RawValue;
+                }
+            }
+            else
+            {
+                newValue = valueCombo.Visible && valueCombo.SelectedItem is ValueChoiceItem choice
+                    ? choice.RawValue
+                    : valueText.Text.Trim();
+            }
 
             if (string.Equals(newValue, selectedOption.CurrentValue.Trim(), StringComparison.OrdinalIgnoreCase))
             {
@@ -1080,9 +1274,16 @@ public sealed class DellBiosPanel : UserControl, INavigableSection
         _applyAllBtn.Enabled = pendingCount > 0 && !_isBusy;
         _discardAllBtn.Enabled = pendingCount > 0 && !_isBusy;
 
+        if (_isBusy)
+            return;
+
+        string cacheHint = _lastScan != null && _lastScan.Success
+            ? $" | آخر تحميل: {_lastScan.ScannedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm}"
+            : string.Empty;
+
         _pendingSummaryLabel.Text = pendingCount == 0
-            ? "لا توجد تعديلات غير محفوظة حالياً."
-            : $"لديك {pendingCount} تعديل جاهز للحفظ — اضغط «مراجعة وحفظ التعديلات» لتنفيذها على البايوس.";
+            ? $"لا توجد تعديلات غير محفوظة{cacheHint}"
+            : $"لديك {pendingCount} تعديل غير محفوظ — اضغط «حفظ وتطبيق التعديلات»{cacheHint}";
     }
 
     private void DiscardAllPendingChanges(bool announce)
@@ -1104,7 +1305,7 @@ public sealed class DellBiosPanel : UserControl, INavigableSection
 
         UpdatePendingBar();
         if (announce)
-            _statusCallback("تم تجاهل جميع التعديلات غير المحفوظة والعودة إلى القيم الحالية في البايوس.", false);
+            _statusCallback("تم إلغاء جميع التعديلات غير المحفوظة والعودة إلى القيم الحالية في البايوس.", false);
     }
 
     private async Task ReviewAndApplyAllAsync()
@@ -1182,6 +1383,7 @@ public sealed class DellBiosPanel : UserControl, INavigableSection
             var reportSb = new StringBuilder();
             bool anyRestartDone = false;
             bool anyFailure = false;
+            var succeededMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var failedPendingMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
             if (pending.Count > 0)
@@ -1200,7 +1402,9 @@ public sealed class DellBiosPanel : UserControl, INavigableSection
                 foreach (var item in batch.Items)
                 {
                     reportSb.AppendLine($"• {item.TitleAr}: {(item.Success ? "نجح" : "فشل")} — {item.MessageAr}");
-                    if (!item.Success)
+                    if (item.Success)
+                        succeededMap[item.Token] = item.NewValue;
+                    else
                         failedPendingMap[item.Token] = item.NewValue;
                 }
 
@@ -1208,6 +1412,7 @@ public sealed class DellBiosPanel : UserControl, INavigableSection
                 anyFailure |= !batch.Success;
             }
 
+            bool bootSucceeded = false;
             if (hasBootChange && _workingBootOrder != null)
             {
                 var bootRes = await _biosService.ApplyBootOrderAsync(
@@ -1219,8 +1424,15 @@ public sealed class DellBiosPanel : UserControl, INavigableSection
 
                 reportSb.AppendLine();
                 reportSb.AppendLine($"• ترتيب الإقلاع: {(bootRes.Success ? "نجح" : "فشل")} — {bootRes.MessageAr}");
-                if (bootRes.Success) anyRestartDone = true;
-                else anyFailure = true;
+                if (bootRes.Success)
+                {
+                    anyRestartDone = true;
+                    bootSucceeded = true;
+                }
+                else
+                {
+                    anyFailure = true;
+                }
             }
 
             if (anyRestartDone)
@@ -1229,21 +1441,39 @@ public sealed class DellBiosPanel : UserControl, INavigableSection
                 reportSb.AppendLine("مهم: يرجى إعادة تشغيل الجهاز في أقرب وقت لتفعيل التعديلات الجديدة في البايوس.");
             }
 
-            // إعادة قراءة البايوس لتعكس القيم الفعلية بعد التطبيق، مع الاحتفاظ بالتعديلات التي فشلت لتسهيل إعادة المحاولة
-            _isBusy = false;
-            await LoadLiveBiosAsync();
-
-            if (failedPendingMap.Count > 0 && _lastScan != null)
+            // تحديث القيم المطبّقة مباشرة في النتائج المحفوظة دون إعادة تحميل كامل البايوس
+            if (_lastScan != null)
             {
                 foreach (var opt in _lastScan.Options)
                 {
-                    if (failedPendingMap.TryGetValue(opt.Token, out var retryVal))
+                    if (succeededMap.TryGetValue(opt.Token, out var appliedVal))
+                    {
+                        opt.CurrentValue = opt.ValueKind == DellBiosValueKind.Password
+                            ? (string.IsNullOrEmpty(appliedVal) ? "غير مضبوطة" : "مضبوطة")
+                            : appliedVal;
+                        opt.PendingValue = null;
+                    }
+                    else if (failedPendingMap.TryGetValue(opt.Token, out var retryVal))
+                    {
                         opt.PendingValue = retryVal;
+                    }
                 }
-                foreach (var refresh in _refreshOptionListActions)
-                    refresh();
-                UpdatePendingBar();
+
+                if (bootSucceeded && _workingBootOrder != null)
+                {
+                    _lastScan.BootOrder.ActiveBootList = _workingBootOrder.ActiveBootList;
+                    _lastScan.BootOrder.Items.Clear();
+                    _lastScan.BootOrder.Items.AddRange(_workingBootOrder.Items.Select(i => i.Clone()));
+                    _bootOrderModified = false;
+                }
+
+                DellBiosService.SaveScanCache(_settingsStore.DataDirectory, _lastScan);
             }
+
+            foreach (var refresh in _refreshOptionListActions)
+                refresh();
+            _isBusy = false;
+            UpdatePendingBar();
 
             var finalSummary = reportSb.ToString().Trim();
             _statusCallback(anyFailure
@@ -1468,6 +1698,22 @@ public sealed class DellBiosPanel : UserControl, INavigableSection
         return (false, string.Empty);
     }
 
+    private static void SelectComboByRawValue(ComboBox combo, string rawValue)
+    {
+        for (int i = 0; i < combo.Items.Count; i++)
+        {
+            if (combo.Items[i] is ValueChoiceItem item &&
+                item.RawValue.Equals(rawValue, StringComparison.OrdinalIgnoreCase))
+            {
+                combo.SelectedIndex = i;
+                return;
+            }
+        }
+
+        if (combo.Items.Count > 0)
+            combo.SelectedIndex = 0;
+    }
+
     private static Control BuildErrorControl(string messageAr)
     {
         return new TextBox
@@ -1478,7 +1724,7 @@ public sealed class DellBiosPanel : UserControl, INavigableSection
             Dock = DockStyle.Fill,
             BackColor = SystemColors.Window,
             AccessibleName = "رسالة خطأ قراءة بايوس ديل",
-            Text = messageAr + "\r\n\r\nتأكد من تشغيل البرنامج بصلاحيات المسؤول وأن جهازك يدعم أداة Dell Command | Configure، ثم اضغط «إعادة قراءة البايوس»."
+            Text = messageAr + "\r\n\r\nتأكد من تشغيل البرنامج بصلاحيات المسؤول وأن جهازك يدعم أداة Dell Command | Configure، ثم اضغط «إعادة تحميل الإعدادات المتوافقة»."
         };
     }
 

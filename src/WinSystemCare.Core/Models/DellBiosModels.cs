@@ -2,11 +2,12 @@ namespace WinSystemCare.Core.Models;
 
 public enum DellBiosCategory
 {
-    PowerAndBattery,
-    ThermalAndPerformance,
+    BootAndStartup,
     SystemAndPorts,
-    WirelessAndNetwork,
+    ThermalAndPerformance,
+    PowerAndBattery,
     KeyboardDisplayAndPost,
+    WirelessAndNetwork,
     SecurityAndPasswords,
     AdvancedAndOther
 }
@@ -21,6 +22,8 @@ public enum DellBiosRiskLevel
 public enum DellBiosValueKind
 {
     EnumChoice,
+    NumericRange,
+    PrimaryBatteryCharge,
     FreeText,
     Password,
     ReadOnly
@@ -41,6 +44,11 @@ public sealed class DellBiosOptionMetadata
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     public bool IsReadOnly { get; init; }
     public bool IsReversible { get; init; } = true;
+    public int DisplayOrder { get; init; } = 500;
+    public int? RangeMin { get; init; }
+    public int? RangeMax { get; init; }
+    public int RangeStep { get; init; } = 1;
+    public string RangeSuffixAr { get; init; } = string.Empty;
 }
 
 public sealed class DellBiosLiveOption
@@ -52,6 +60,7 @@ public sealed class DellBiosLiveOption
     public bool IsSupportedValuesLoaded { get; set; }
     public string RawHelpDescription { get; set; } = string.Empty;
     public bool DetectedReadOnlyFromHelp { get; set; }
+    public bool DiscoveredFromHelp { get; set; }
     public DellBiosOptionMetadata? Metadata { get; init; }
 
     public bool IsCataloged => Metadata != null;
@@ -60,7 +69,7 @@ public sealed class DellBiosLiveOption
         ? Metadata!.DescriptionAr
         : (!string.IsNullOrWhiteSpace(RawHelpDescription)
             ? $"خيار مدعوم من بايوس جهازك ({Token}): {RawHelpDescription}"
-            : $"خيار مدعوم من بايوس جهازك ({Token}). اضغط لتفاصيل القيم المدعومة مباشرة من أداة ديل.");
+            : $"خيار مدعوم من بايوس جهازك ({Token}).");
     public DellBiosCategory Category => Metadata?.Category ?? DellBiosCategory.AdvancedAndOther;
     public DellBiosRiskLevel RiskLevel => Metadata?.RiskLevel ?? DellBiosRiskLevel.Normal;
     public string WarningAr => Metadata?.WarningAr ?? string.Empty;
@@ -68,8 +77,9 @@ public sealed class DellBiosLiveOption
     public bool IsReadOnly => (Metadata?.IsReadOnly ?? false) || DetectedReadOnlyFromHelp;
     public DellBiosValueKind ValueKind => IsReadOnly
         ? DellBiosValueKind.ReadOnly
-        : (Metadata?.ValueKind ?? (SupportedValues.Count > 0 ? DellBiosValueKind.EnumChoice : DellBiosValueKind.FreeText));
+        : (Metadata?.ValueKind ?? DellBiosValueKind.EnumChoice);
     public bool IsReversible => Metadata?.IsReversible ?? true;
+    public int DisplayOrder => Metadata?.DisplayOrder ?? 900;
 
     public bool HasPendingChange =>
         PendingValue != null &&
@@ -144,6 +154,13 @@ public sealed class DellInstallProgress
     public int Percent => TotalBytes > 0 ? (int)Math.Clamp((BytesDownloaded * 100L) / TotalBytes, 0, 100) : -1;
 }
 
+public sealed class DellBiosScanProgress
+{
+    public string StageAr { get; init; } = string.Empty;
+    public int Completed { get; init; }
+    public int Total { get; init; }
+}
+
 public sealed class DellBiosScanResult
 {
     public bool Success { get; init; }
@@ -152,8 +169,37 @@ public sealed class DellBiosScanResult
     public bool IsSystemPasswordSet { get; init; }
     public DellSystemDetectionResult SystemInfo { get; init; } = new();
     public string CctkVersion { get; init; } = string.Empty;
+    public string CctkExePath { get; init; } = string.Empty;
+    public DateTimeOffset ScannedAtUtc { get; init; } = DateTimeOffset.UtcNow;
+    public bool LoadedFromCache { get; init; }
+    public int DiscoveredFromHelpCount { get; init; }
     public List<DellBiosLiveOption> Options { get; init; } = [];
     public DellBootOrderState BootOrder { get; init; } = new();
+}
+
+public sealed class DellBiosCachedOption
+{
+    public string Token { get; set; } = string.Empty;
+    public string CurrentValue { get; set; } = string.Empty;
+    public List<string> SupportedValues { get; set; } = [];
+    public bool IsSupportedValuesLoaded { get; set; }
+    public string RawHelpDescription { get; set; } = string.Empty;
+    public bool DetectedReadOnlyFromHelp { get; set; }
+    public bool DiscoveredFromHelp { get; set; }
+}
+
+public sealed class DellBiosCacheDocument
+{
+    public int SchemaVersion { get; set; } = 1;
+    public DateTimeOffset ScannedAtUtc { get; set; }
+    public DellSystemDetectionResult SystemInfo { get; set; } = new();
+    public string CctkVersion { get; set; } = string.Empty;
+    public string CctkExePath { get; set; } = string.Empty;
+    public bool IsSetupPasswordSet { get; set; }
+    public bool IsSystemPasswordSet { get; set; }
+    public int DiscoveredFromHelpCount { get; set; }
+    public DellBootOrderState BootOrder { get; set; } = new();
+    public List<DellBiosCachedOption> Options { get; set; } = [];
 }
 
 public sealed class DellBiosPendingChange
@@ -200,4 +246,6 @@ public sealed class DellOptionHelpInfo
     public List<string> SupportedValues { get; init; } = [];
     public string Description { get; init; } = string.Empty;
     public bool IsReadOnly { get; init; }
+    public int? RangeMin { get; init; }
+    public int? RangeMax { get; init; }
 }

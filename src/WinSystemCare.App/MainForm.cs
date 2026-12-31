@@ -672,8 +672,7 @@ public sealed class MainForm : Form
         }
         else if (_activeSectionIndex == _dellBiosSectionIndex && _dellBiosPanel != null)
         {
-            if (_dellBiosPanel.ConfirmLeaveIfUnsaved(this))
-                await _dellBiosPanel.EnsureLoadedAsync(forceReload: true);
+            SetStatusAndAnnounce("تحتفظ أداة بايوس ديل بالنتائج المحفوظة؛ لإعادة الفحص اضغط زر «إعادة تحميل الإعدادات المتوافقة» في الشريط السفلي.", false);
         }
         else if (_activeSectionIndex == _settingsSectionIndex)
         {
