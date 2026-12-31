@@ -802,7 +802,7 @@ public sealed class DellBiosService
             if (!string.IsNullOrWhiteSpace(option.CurrentValue) &&
                 option.ValueKind is DellBiosValueKind.EnumChoice or DellBiosValueKind.NumericRange &&
                 finalValues.Count > 0 &&
-                !finalValues.Contains(option.CurrentValue, StringComparer.OrdinalIgnoreCase))
+                !finalValues.Any(v => DellBiosLiveOption.AreValuesEquivalent(v, option.CurrentValue)))
             {
                 finalValues.Insert(0, option.CurrentValue);
             }
@@ -837,7 +837,7 @@ public sealed class DellBiosService
             Directory.CreateDirectory(dataDirectory);
             var doc = new DellBiosCacheDocument
             {
-                SchemaVersion = 1,
+                SchemaVersion = 2,
                 ScannedAtUtc = scan.ScannedAtUtc,
                 SystemInfo = scan.SystemInfo,
                 CctkVersion = scan.CctkVersion,
@@ -883,7 +883,7 @@ public sealed class DellBiosService
 
             var json = File.ReadAllText(cachePath, Encoding.UTF8);
             var doc = JsonSerializer.Deserialize<DellBiosCacheDocument>(json, CacheJsonOptions);
-            if (doc == null || doc.SchemaVersion != 1 || doc.Options.Count == 0)
+            if (doc == null || doc.SchemaVersion != 2 || doc.Options.Count == 0)
                 return null;
 
             if (currentSystemInfo != null &&
@@ -991,7 +991,8 @@ public sealed class DellBiosService
 
         foreach (var change in pendingChanges)
         {
-            var args = new List<string> { $"--{change.Token}={change.NewValue}" };
+            var effectiveNewValue = change.NewValue;
+            var args = new List<string> { $"--{change.Token}={effectiveNewValue}" };
             if (!string.IsNullOrEmpty(setupPassword))
             {
                 args.Add($"--valsetuppwd={setupPassword}");
@@ -1002,6 +1003,29 @@ public sealed class DellBiosService
 
             var combined = (cmd.StandardOutput + "\n" + cmd.StandardError).Trim();
             bool ok = cmd.Success;
+
+            // بعض خيارات cctk تقبل Enable/Disable وبعضها يقبل Enabled/Disabled (رمز الخطأ 65 = Invalid argument)
+            if (!ok && (cmd.ExitCode == 65 || combined.Contains("invalid argument", StringComparison.OrdinalIgnoreCase)))
+            {
+                var altValue = GetAlternateCliValue(effectiveNewValue);
+                if (altValue != null)
+                {
+                    var retryArgs = new List<string> { $"--{change.Token}={altValue}" };
+                    if (!string.IsNullOrEmpty(setupPassword))
+                        retryArgs.Add($"--valsetuppwd={setupPassword}");
+
+                    var retryCmd = await ProcessRunner.RunWithArgumentListAsync(
+                        cctkExePath, retryArgs, cancellationToken, timeoutMs: 30_000, workingDirectory: workingDir);
+
+                    if (retryCmd.Success)
+                    {
+                        cmd = retryCmd;
+                        combined = (cmd.StandardOutput + "\n" + cmd.StandardError).Trim();
+                        ok = true;
+                        effectiveNewValue = altValue;
+                    }
+                }
+            }
 
             if (!ok && (cmd.ExitCode == 191 ||
                         combined.Contains("setup password is required", StringComparison.OrdinalIgnoreCase) ||
@@ -1361,6 +1385,20 @@ public sealed class DellBiosService
         return list;
     }
 
+    public static string? GetAlternateCliValue(string? value)
+    {
+        var trimmed = (value ?? string.Empty).Trim();
+        if (trimmed.Equals("Disable", StringComparison.OrdinalIgnoreCase))
+            return "Disabled";
+        if (trimmed.Equals("Disabled", StringComparison.OrdinalIgnoreCase))
+            return "Disable";
+        if (trimmed.Equals("Enable", StringComparison.OrdinalIgnoreCase))
+            return "Enabled";
+        if (trimmed.Equals("Enabled", StringComparison.OrdinalIgnoreCase))
+            return "Enable";
+        return null;
+    }
+
     public static List<string> InferFallbackValues(string? currentValue, DellBiosOptionMetadata? meta)
     {
         if (meta != null)
@@ -1376,7 +1414,7 @@ public sealed class DellBiosService
                 var list = meta.CommonValues.ToList();
                 if (!string.IsNullOrWhiteSpace(currentValue) &&
                     meta.ValueKind == DellBiosValueKind.EnumChoice &&
-                    !list.Contains(currentValue.Trim(), StringComparer.OrdinalIgnoreCase))
+                    !list.Any(v => DellBiosLiveOption.AreValuesEquivalent(v, currentValue)))
                 {
                     list.Insert(0, currentValue.Trim());
                 }
@@ -1386,10 +1424,8 @@ public sealed class DellBiosService
 
         var trimmed = (currentValue ?? string.Empty).Trim();
         if (trimmed.Equals("Enabled", StringComparison.OrdinalIgnoreCase) ||
-            trimmed.Equals("Disabled", StringComparison.OrdinalIgnoreCase))
-            return ["Enabled", "Disabled"];
-
-        if (trimmed.Equals("Enable", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Equals("Disabled", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Equals("Enable", StringComparison.OrdinalIgnoreCase) ||
             trimmed.Equals("Disable", StringComparison.OrdinalIgnoreCase))
             return ["Enable", "Disable"];
 
@@ -1586,12 +1622,24 @@ public sealed class DellBiosService
                 }
                 else
                 {
-                    var argLineMatch = Regex.Match(line, @"^([A-Za-z0-9_\-\.]+)\s*(?::|-|\s|$)");
-                    if (argLineMatch.Success)
+                    if (line.Contains('|') || line.Contains(',') || line.Contains('/'))
                     {
-                        var v = argLineMatch.Groups[1].Value.Trim();
-                        if (v.Length > 0 && !v.StartsWith('-') && !genericValues.Contains(v, StringComparer.OrdinalIgnoreCase))
-                            genericValues.Add(v);
+                        foreach (var part in line.Split(['|', ',', '/'], StringSplitOptions.RemoveEmptyEntries))
+                        {
+                            var v = part.Trim().Trim('<', '>', '[', ']', '.');
+                            if (v.Length > 0 && !v.Contains(' ') && !v.StartsWith('-') && !genericValues.Contains(v, StringComparer.OrdinalIgnoreCase))
+                                genericValues.Add(v);
+                        }
+                    }
+                    else
+                    {
+                        var argLineMatch = Regex.Match(line, @"^([A-Za-z0-9_\-\.]+)\s*(?::|-|\s|$)");
+                        if (argLineMatch.Success)
+                        {
+                            var v = argLineMatch.Groups[1].Value.Trim();
+                            if (v.Length > 0 && !v.StartsWith('-') && !genericValues.Contains(v, StringComparer.OrdinalIgnoreCase))
+                                genericValues.Add(v);
+                        }
                     }
                     continue;
                 }

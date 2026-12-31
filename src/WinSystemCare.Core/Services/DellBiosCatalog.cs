@@ -1313,13 +1313,13 @@ public static class DellBiosCatalog
             "يسمح للنظام بمحاولة الإقلاع عبر وضع Legacy إذا لم يُعثر على نظام UEFI.",
             DellBiosCategory.BootAndStartup, DellBiosRiskLevel.Medium,
             "تنبيه: أنظمة ويندوز الحديثة تعمل بوضع UEFI؛ غيّر هذا الخيار فقط إذا كنت تقلع نظاماً قديماً.",
-            commonValues: ["Enabled", "Disabled"], displayOrder: 20);
+            commonValues: ["Enable", "Disable"], displayOrder: 20);
 
         Add("legacyorom", "دعم وحدات Option ROM التقليدية (Legacy Option ROMs)",
             "يفعّل تحميل تعريفات Legacy Option ROM للأجهزة القديمة أثناء الإقلاع (يتعارض أحياناً مع Secure Boot).",
             DellBiosCategory.BootAndStartup, DellBiosRiskLevel.Medium,
             "تنبيه: لا يمكن تفعيل Legacy Option ROMs مع تفعيل Secure Boot في الوقت نفسه.",
-            commonValues: ["Enabled", "Disabled"], displayOrder: 30);
+            commonValues: ["Enable", "Disable"], displayOrder: 30);
 
         Add("extposttime", "تمديد وقت فحص بدء التشغيل (Extend BIOS POST Time)",
             "يضيف مهلة انتظار بالثواني عند الإقلاع لتسهيل الضغط على مفاتيح الدخول للبايوس (F2 / F12).",
@@ -1334,32 +1334,32 @@ public static class DellBiosCatalog
         Add("powerwarn", "تحذير الشاحن غير الكافي عند الإقلاع (Adapter Warnings)",
             "يعرض تحذيراً عند التشغيل إذا كان الشاحن المتصل بقدرة أقل من المطلوب للجهاز.",
             DellBiosCategory.BootAndStartup, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 60);
+            commonValues: ["Enable", "Disable"], displayOrder: 60);
 
         Add("fullscreenlogo", "عرض شعار ديل بملء الشاشة عند الإقلاع",
             "يعرض شعار Dell بحجم كامل أثناء بدء التشغيل بدلاً من رسائل الفحص.",
             DellBiosCategory.BootAndStartup, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 70);
+            commonValues: ["Enable", "Disable"], displayOrder: 70);
 
         Add("energystarlogo", "عرض شعار Energy Star عند الإقلاع",
             "يظهر أو يخفي شعار توفير الطاقة Energy Star أثناء بدء التشغيل.",
             DellBiosCategory.BootAndStartup, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 80);
+            commonValues: ["Enable", "Disable"], displayOrder: 80);
 
         Add("forcepxeonnextboot", "إجبار الإقلاع عبر الشبكة (PXE) في التشغيل القادم فقط",
             "يجعل الجهاز يقلع عبر الشبكة في إعادة التشغيل القادمة لمرة واحدة فقط.",
             DellBiosCategory.BootAndStartup, DellBiosRiskLevel.Medium,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 90);
+            commonValues: ["Enable", "Disable"], displayOrder: 90);
 
         Add("oromkeyboardaccess", "الوصول بلوحة المفاتيح لشاشات Option ROM عند الإقلاع",
             "يسمح بالدخول إلى إعدادات متحكمات RAID أو الشبكة عبر اختصارات لوحة المفاتيح أثناء الإقلاع.",
             DellBiosCategory.BootAndStartup, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 100);
+            commonValues: ["Enable", "Disable"], displayOrder: 100);
 
         Add("postmebxkey", "اختصار الدخول لشاشة Intel MEBx عند الإقلاع (Ctrl+P)",
             "يفعّل أو يخفي خيار الدخول لإعدادات Intel Management Engine أثناء الإقلاع.",
             DellBiosCategory.BootAndStartup, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 110);
+            commonValues: ["Enable", "Disable"], displayOrder: 110);
 
         // ==================== 2. النظام والتخزين والمنافذ (SystemAndPorts) ====================
         Add("embsataraid", "وضع تشغيل أقراص SATA / NVMe (SATA Operation)",
@@ -1372,69 +1372,69 @@ public static class DellBiosCatalog
             "يفعّل أو يعطّل منفذ القرص الداخلي السريع M.2 PCIe SSD.",
             DellBiosCategory.SystemAndPorts, DellBiosRiskLevel.High,
             "تحذير: تعطيل منفذ قرص النظام سيمنع إقلاع ويندوز حتى تعيد تفعيله.",
-            commonValues: ["Enabled", "Disabled"], displayOrder: 20);
+            commonValues: ["Enable", "Disable"], displayOrder: 20);
 
         Add("sata0", "منفذ التخزين الداخلي SATA-0",
             "يفعّل أو يعطّل منفذ التخزين SATA-0 في اللوحة الأم.",
             DellBiosCategory.SystemAndPorts, DellBiosRiskLevel.High,
             "تحذير: لا تعطّل المنفذ المتصل به قرص النظام.",
-            commonValues: ["Enabled", "Disabled"], displayOrder: 25);
+            commonValues: ["Enable", "Disable"], displayOrder: 25);
 
         Add("sata1", "منفذ التخزين الداخلي SATA-1",
             "يفعّل أو يعطّل منفذ التخزين SATA-1 في اللوحة الأم.",
             DellBiosCategory.SystemAndPorts, DellBiosRiskLevel.Medium,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 26);
+            commonValues: ["Enable", "Disable"], displayOrder: 26);
 
         Add("sata3", "منفذ التخزين الداخلي SATA-3",
             "يفعّل أو يعطّل منفذ التخزين SATA-3 في اللوحة الأم.",
             DellBiosCategory.SystemAndPorts, DellBiosRiskLevel.Medium,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 27);
+            commonValues: ["Enable", "Disable"], displayOrder: 27);
 
         Add("sata4", "منفذ التخزين الداخلي SATA-4",
             "يفعّل أو يعطّل منفذ التخزين SATA-4 في اللوحة الأم.",
             DellBiosCategory.SystemAndPorts, DellBiosRiskLevel.Medium,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 28);
+            commonValues: ["Enable", "Disable"], displayOrder: 28);
 
         Add("smarterrors", "الإبلاغ عن أخطاء صحة الأقراص (SMART Reporting)",
             "يفحص صحة الأقراص الصلبة ويعرض تحذيراً مبكراً عند الإقلاع إذا كان القرص على وشك التلف.",
             DellBiosCategory.SystemAndPorts, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 35);
+            commonValues: ["Enable", "Disable"], displayOrder: 35);
 
         Add("hdfreefallprotect", "حماية القرص الصلب من السقوط (Free Fall Protection)",
             "يوقف رؤوس القرص الصلب الميكانيكي لحظياً عند استشعار سقوط اللابتوب لحماية البيانات.",
             DellBiosCategory.SystemAndPorts, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 36);
+            commonValues: ["Enable", "Disable"], displayOrder: 36);
 
         Add("usbportsexternal", "تفعيل منافذ USB الخارجية",
             "يفعّل أو يعطّل جميع منافذ USB الخارجية في الجهاز.",
             DellBiosCategory.SystemAndPorts, DellBiosRiskLevel.High,
             "تحذير: تعطيل منافذ USB الخارجية سيوقف الفأرة ولوحة المفاتيح والفلاشات المتصلة عبر USB.",
-            commonValues: ["Enabled", "Disabled"], displayOrder: 40);
+            commonValues: ["Enable", "Disable"], displayOrder: 40);
 
         Add("usbemu", "دعم الإقلاع وتوافق أجهزة USB في البايوس (Enable USB Boot Support)",
             "يسمح بالإقلاع من فلاشات USB والتعرف على أجهزة USB قبل تحميل ويندوز.",
             DellBiosCategory.SystemAndPorts, DellBiosRiskLevel.Medium,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 42);
+            commonValues: ["Enable", "Disable"], displayOrder: 42);
 
         Add("usbemunousbboot", "تشغيل USB في البايوس بدون السماح بالإقلاع منه",
             "يسمح باستخدام لوحة مفاتيح وفأرة USB في البايوس مع منع الإقلاع من فلاشات USB.",
             DellBiosCategory.SystemAndPorts, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 43);
+            commonValues: ["Enable", "Disable"], displayOrder: 43);
 
         Add("thunderboltports", "تفعيل منافذ Thunderbolt",
             "يفعّل أو يعطّل منافذ Thunderbolt عالية السرعة.",
             DellBiosCategory.SystemAndPorts, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 50);
+            commonValues: ["Enable", "Disable"], displayOrder: 50);
 
         Add("thunderboltboot", "السماح بالإقلاع عبر منفذ Thunderbolt",
             "يسمح للجهاز بالإقلاع من أجهزة تخزين أو قواعد متصلة عبر Thunderbolt.",
             DellBiosCategory.SystemAndPorts, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 51);
+            commonValues: ["Enable", "Disable"], displayOrder: 51);
 
         Add("thunderboltpreboot", "تفعيل وحدات Thunderbolt قبل الإقلاع (Pre-Boot Modules)",
             "يسمح لأجهزة Thunderbolt (مثل قواعد التوصيل والشاشات) بالعمل قبل بدء ويندوز.",
             DellBiosCategory.SystemAndPorts, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 52);
+            commonValues: ["Enable", "Disable"], displayOrder: 52);
 
         Add("thunderboltseclvl", "مستوى أمان Thunderbolt",
             "يحدد مستوى التحقق المطلوب قبل السماح لأجهزة Thunderbolt بالاتصال بالنظام.",
@@ -1444,54 +1444,54 @@ public static class DellBiosCatalog
         Add("alwaysallowdelldocks", "السماح الدائم بقواعد توصيل ديل (Always Allow Dell Docks)",
             "يسمح بقواعد Dell Dock بالعمل تلقائياً دون الحاجة لتفويض يدوي في كل مرة.",
             DellBiosCategory.SystemAndPorts, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 54);
+            commonValues: ["Enable", "Disable"], displayOrder: 54);
 
         Add("integratedaudio", "بطاقة الصوت المدمجة (Integrated Audio)",
             "يفعّل أو يعطّل شريحة الصوت المدمجة في اللوحة الأم.",
             DellBiosCategory.SystemAndPorts, DellBiosRiskLevel.High,
             "تحذير هام جداً لمستخدمي قارئ الشاشة (NVDA): تعطيل بطاقة الصوت المدمجة سيوقف الصوت تماماً بما في ذلك الناطق!",
-            commonValues: ["Enabled", "Disabled"], displayOrder: 60);
+            commonValues: ["Enable", "Disable"], displayOrder: 60);
 
         Add("internalspeaker", "السماعات الداخلية للجهاز",
             "يفعّل أو يعطّل مكبرات الصوت الداخلية للابتوب.",
             DellBiosCategory.SystemAndPorts, DellBiosRiskLevel.High,
             "تحذير هام جداً لمستخدمي قارئ الشاشة (NVDA): تعطيل السماعات الداخلية سيقطع صوت الناطق ما لم تكن متصلاً بسماعة خارجية.",
-            commonValues: ["Enabled", "Disabled"], displayOrder: 61);
+            commonValues: ["Enable", "Disable"], displayOrder: 61);
 
         Add("microphone", "الميكروفون الداخلي",
             "يفعّل أو يعطّل الميكروفون المدمج في الجهاز على مستوى البايوس.",
             DellBiosCategory.SystemAndPorts, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 62);
+            commonValues: ["Enable", "Disable"], displayOrder: 62);
 
         Add("micmuteled", "مصباح كتم الميكروفون (Mic Mute LED)",
             "يتحكم في إضاءة مؤشر كتم الميكروفون على لوحة المفاتيح.",
             DellBiosCategory.SystemAndPorts, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 63);
+            commonValues: ["Enable", "Disable"], displayOrder: 63);
 
         Add("camera", "الكاميرا المدمجة",
             "يفعّل أو يعطّل الكاميرا المدمجة على مستوى العتاد للخصوصية.",
             DellBiosCategory.SystemAndPorts, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 65);
+            commonValues: ["Enable", "Disable"], displayOrder: 65);
 
         Add("sdcard", "قارئ بطاقات الذاكرة (SD Card)",
             "يفعّل أو يعطّل قارئ بطاقات SD المدمج.",
             DellBiosCategory.SystemAndPorts, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 70);
+            commonValues: ["Enable", "Disable"], displayOrder: 70);
 
         Add("sdcardboot", "الإقلاع من بطاقة SD",
             "يسمح أو يمنع الإقلاع من بطاقة ذاكرة SD.",
             DellBiosCategory.SystemAndPorts, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 71);
+            commonValues: ["Enable", "Disable"], displayOrder: 71);
 
         Add("sdcardreadonly", "وضع القراءة فقط لبطاقة SD",
             "يمنع الكتابة أو الحذف على بطاقات SD للحماية الأمنية.",
             DellBiosCategory.SystemAndPorts, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 72);
+            commonValues: ["Enable", "Disable"], displayOrder: 72);
 
         Add("mediacard", "بطاقة الوسائط وقارئ البطاقات (Media Card)",
             "يفعّل أو يعطّل قارئ بطاقات الوسائط المدمج.",
             DellBiosCategory.SystemAndPorts, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 73);
+            commonValues: ["Enable", "Disable"], displayOrder: 73);
 
         Add("serial1", "المنفذ التسلسلي (Serial Port 1)",
             "يتحكم في تفعيل المنفذ التسلسلي وتحديد عنوانه (COM1–COM4 أو معطّل).",
@@ -1508,22 +1508,22 @@ public static class DellBiosCatalog
             "يجبر مراوح التبريد على العمل بأقصى سرعة طوال الوقت لتبريد أعلى مقابل صوت مروحة مرتفع.",
             DellBiosCategory.ThermalAndPerformance, DellBiosRiskLevel.Medium,
             "تنبيه: سيزداد صوت المراوح بشكل ملحوظ وسيزيد استهلاك البطارية.",
-            commonValues: ["Enabled", "Disabled"], displayOrder: 10);
+            commonValues: ["Enable", "Disable"], displayOrder: 10);
 
         Add("turbomode", "وضع التيربو للمعالج (Intel Turbo Boost)",
             "يسمح للمعالج برفع سرعته تلقائياً عند الضغط العالي.",
             DellBiosCategory.ThermalAndPerformance, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 20);
+            commonValues: ["Enable", "Disable"], displayOrder: 20);
 
         Add("speedstep", "توفير طاقة المعالج (Intel SpeedStep)",
             "يعدّل تردد المعالج وجهده تلقائياً حسب الحاجة لتوفير البطارية وتقليل الحرارة.",
             DellBiosCategory.ThermalAndPerformance, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 25);
+            commonValues: ["Enable", "Disable"], displayOrder: 25);
 
         Add("cstatesctrl", "حالات توفير الطاقة العميقة للمعالج (C-States)",
             "يسمح لأنوية المعالج بالراحة عند الخمول لتقليل الحرارة وإطالة عمر البطارية.",
             DellBiosCategory.ThermalAndPerformance, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 30);
+            commonValues: ["Enable", "Disable"], displayOrder: 30);
 
         Add("cpucore", "عدد أنوية المعالج النشطة (Multi Core Support)",
             "يحدد عدد أنوية المعالج المفعّلة (يوصى بـ «جميع الأنوية» دائماً لأفضل أداء).",
@@ -1534,17 +1534,17 @@ public static class DellBiosCatalog
         Add("logicproc", "تعدد المسارات (Intel Hyper-Threading)",
             "يفعّل تشغيل مسارين لكل نواة في المعالج لزيادة الأداء في تعدد المهام.",
             DellBiosCategory.ThermalAndPerformance, DellBiosRiskLevel.Medium,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 40);
+            commonValues: ["Enable", "Disable"], displayOrder: 40);
 
         Add("virtualization", "المحاكاة الافتراضية للمعالج (Intel Virtualization / VT-x)",
             "ضرورية لتشغيل الأنظمة الافتراضية مثل WSL2 وDocker وVirtualBox وVMware وHyper-V.",
             DellBiosCategory.ThermalAndPerformance, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 50);
+            commonValues: ["Enable", "Disable"], displayOrder: 50);
 
         Add("vtfordirectio", "المحاكاة الافتراضية المباشرة للأجهزة (VT for Direct I/O / VT-d)",
             "يحسّن أداء وعزل الأجهزة الممرّرة للأنظمة الافتراضية وميزات الأمان في ويندوز.",
             DellBiosCategory.ThermalAndPerformance, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 55);
+            commonValues: ["Enable", "Disable"], displayOrder: 55);
 
         // ==================== 4. الطاقة والبطارية (PowerAndBattery) ====================
         Add("primarybattchargecfg", "وضع شحن البطارية الأساسي (Primary Battery Charge)",
@@ -1612,45 +1612,45 @@ public static class DellBiosCatalog
         Add("wakeonac", "تشغيل الجهاز تلقائياً عند توصيل الشاحن (Wake on AC)",
             "عند تفعيله، يقلع الجهاز تلقائياً بمجرد توصيل سلك الشاحن به.",
             DellBiosCategory.PowerAndBattery, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 50);
+            commonValues: ["Enable", "Disable"], displayOrder: 50);
 
         Add("wakeondock", "تشغيل الجهاز عند توصيل قاعدة التوصيل (Wake on Dock)",
             "يشغّل الجهاز تلقائياً عند توصيله بقاعدة التوصيل (Dock).",
             DellBiosCategory.PowerAndBattery, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 51);
+            commonValues: ["Enable", "Disable"], displayOrder: 51);
 
         Add("usbwake", "إيقاظ الجهاز عبر أجهزة USB (USB Wake Support)",
             "يسمح للوحة مفاتيح أو فأرة USB بإيقاظ الجهاز من وضع السكون.",
             DellBiosCategory.PowerAndBattery, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 52);
+            commonValues: ["Enable", "Disable"], displayOrder: 52);
 
         Add("usbpowershare", "شحن الأجهزة عبر USB أثناء الإيقاف (USB PowerShare)",
             "يسمح بشحن هاتفك من منفذ USB حتى لو كان الجهاز مطفأً أو في السكون.",
             DellBiosCategory.PowerAndBattery, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 55);
+            commonValues: ["Enable", "Disable"], displayOrder: 55);
 
         Add("blocksleep", "منع دخول الجهاز في وضع السكون (Block Sleep)",
             "عند تفعيله، يمنع نظام ويندوز من إدخال الجهاز في وضع السكون نهائياً.",
             DellBiosCategory.PowerAndBattery, DellBiosRiskLevel.Medium,
             "تنبيه: تفعيل هذا الخيار يمنع السكون تماماً، مما قد يستنزف البطارية أو يرفع الحرارة إذا أغلقت الجهاز.",
-            commonValues: ["Enabled", "Disabled"], displayOrder: 60);
+            commonValues: ["Enable", "Disable"], displayOrder: 60);
 
         // ==================== 5. الشاشة والرسوميات ولوحة المفاتيح (KeyboardDisplayAndPost) ====================
         Add("switchablegraphics", "تبديل كرت الشاشة التلقائي (Switchable Graphics)",
             "يفعّل التبديل بين كرت الشاشة المدمج (Intel) والمنفصل (NVIDIA/AMD) لتوفير الطاقة أو زيادة الأداء.",
             DellBiosCategory.KeyboardDisplayAndPost, DellBiosRiskLevel.Medium,
             "تنبيه: تعطيله يجبر الجهاز على استخدام الكرت المنفصل فقط، مما يرفع استهلاك البطارية.",
-            commonValues: ["Enabled", "Disabled"], displayOrder: 10);
+            commonValues: ["Enable", "Disable"], displayOrder: 10);
 
         Add("dockdisplaythruintgfx", "توجيه شاشات قاعدة التوصيل عبر الكرت المنفصل/المدمج (Graphics Special Mode / Dock Display)",
             "يتحكم في توجيه مخرجات الشاشات المتصلة عبر قاعدة التوصيل (Dock) من خلال كرت الشاشة المدمج.",
             DellBiosCategory.KeyboardDisplayAndPost, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 12);
+            commonValues: ["Enable", "Disable"], displayOrder: 12);
 
         Add("graphicspecmode", "وضع الرسوميات الخاص (Discrete Graphics Controller Direct Output Mode)",
             "يوجّه مخرجات الفيديو مباشرة عبر كرت الشاشة المنفصل في محطات عمل Precision.",
             DellBiosCategory.KeyboardDisplayAndPost, DellBiosRiskLevel.Medium,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 14);
+            commonValues: ["Enable", "Disable"], displayOrder: 14);
 
         Add("brightnessac", "سطوع الشاشة عند التوصيل بالشاحن (LCD Brightness on AC)",
             "يحدد مستوى سطوع الشاشة الافتراضي عند تشغيل الجهاز على الشاحن.",
@@ -1671,7 +1671,7 @@ public static class DellBiosCatalog
         Add("touchscreen", "شاشة اللمس (Touchscreen)",
             "يفعّل أو يعطّل اللمس على الشاشة على مستوى البايوس.",
             DellBiosCategory.KeyboardDisplayAndPost, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 25);
+            commonValues: ["Enable", "Disable"], displayOrder: 25);
 
         Add("keyboardillumination", "إضاءة لوحة المفاتيح (Keyboard Illumination)",
             "يحدد مستوى إضاءة لوحة المفاتيح الخلفية (معطّل، خافت، ساطع).",
@@ -1683,7 +1683,7 @@ public static class DellBiosCatalog
             "يُبقي إضاءة لوحة المفاتيح مفعّلة طالما الشاحن متصل بالجهاز.",
             DellBiosCategory.KeyboardDisplayAndPost, DellBiosRiskLevel.Normal,
             requiresRestart: false,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 31);
+            commonValues: ["Enable", "Disable"], displayOrder: 31);
 
         Add("kbdbacklighttimeoutac", "مهلة إطفاء إضاءة لوحة المفاتيح على الشاحن",
             "المدة الزمنية التي تنطفئ بعدها إضاءة لوحة المفاتيح تلقائياً عند عدم الكتابة على الشاحن.",
@@ -1700,7 +1700,7 @@ public static class DellBiosCatalog
         Add("fnlock", "قفل مفتاح الوظائف (Fn Lock)",
             "يتحكم في تبديل السلوك الافتراضي لمفاتيح الصف العلوي بين F1-F12 ومفاتيح الوسائط.",
             DellBiosCategory.KeyboardDisplayAndPost, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 40);
+            commonValues: ["Enable", "Disable"], displayOrder: 40);
 
         Add("fnlockmode", "وضع قفل مفتاح Fn (Fn Lock Mode)",
             "يحدد هل يكون الوضع القياسي لمفاتيح F1-F12 مفعّلاً أم وضع الوسائط.",
@@ -1710,7 +1710,7 @@ public static class DellBiosCatalog
         Add("numlock", "تفعيل NumLock تلقائياً عند الإقلاع",
             "يفعّل لوحة الأرقام تلقائياً بمجرد تشغيل الجهاز.",
             DellBiosCategory.KeyboardDisplayAndPost, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 45);
+            commonValues: ["Enable", "Disable"], displayOrder: 45);
 
         Add("keypad", "طريقة تفعيل لوحة الأرقام المدمجة (Keypad)",
             "يحدد ما إذا كانت لوحة الأرقام المدمجة تعمل عبر زر Fn أو NumLock.",
@@ -1720,7 +1720,7 @@ public static class DellBiosCatalog
         Add("externalhotkey", "مفاتيح الاختصار للوحة المفاتيح الخارجية (External USB Keyboard Hot Keys)",
             "يفعّل اختصارات التحكم السريع على لوحات المفاتيح الخارجية.",
             DellBiosCategory.KeyboardDisplayAndPost, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 47);
+            commonValues: ["Enable", "Disable"], displayOrder: 47);
 
         Add("pntdevice", "جهاز التأشير ولوحة اللمس (Pointing Device)",
             "يتحكم في تفعيل لوحة اللمس (Touchpad) أو الفأرة التسلسلية.",
@@ -1730,28 +1730,28 @@ public static class DellBiosCatalog
         Add("unobtrusivemode", "الوضع الخفي (Unobtrusive Mode)",
             "يسمح بإطفاء جميع أضواء وأصوات الجهاز بضغطة اختصار Fn+B.",
             DellBiosCategory.KeyboardDisplayAndPost, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 55);
+            commonValues: ["Enable", "Disable"], displayOrder: 55);
 
         Add("disosdbtn", "تعطيل أزرار الشاشة الفورية (Disable OSD Buttons)",
             "يعطّل أزرار التحكم السريع على الشاشة إن وجدت.",
             DellBiosCategory.KeyboardDisplayAndPost, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 56);
+            commonValues: ["Enable", "Disable"], displayOrder: 56);
 
         // ==================== 6. الشبكة والاتصال اللاسلكي (WirelessAndNetwork) ====================
         Add("wirelesslan", "شبكة الواي فاي المدمجة (Wireless LAN)",
             "يفعّل أو يعطّل بطاقة الواي فاي على مستوى البايوس.",
             DellBiosCategory.WirelessAndNetwork, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 10);
+            commonValues: ["Enable", "Disable"], displayOrder: 10);
 
         Add("bluetoothdevice", "البلوتوث المدمج (Bluetooth)",
             "يفعّل أو يعطّل وحدة البلوتوث على مستوى البايوس.",
             DellBiosCategory.WirelessAndNetwork, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 15);
+            commonValues: ["Enable", "Disable"], displayOrder: 15);
 
         Add("wirelesswwan", "بطاقة الاتصال الخلوي (WWAN / شريحة البيانات)",
             "يفعّل أو يعطّل بطاقة الاتصال الخلوي الداخلية إن وجدت.",
             DellBiosCategory.WirelessAndNetwork, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 20);
+            commonValues: ["Enable", "Disable"], displayOrder: 20);
 
         Add("embnic1", "بطاقة الشبكة السلكية المدمجة (Integrated NIC)",
             "يتحكم في تفعيل منفذ الإيثرنت السلكي مع أو بدون الإقلاع عبر الشبكة (PXE).",
@@ -1766,7 +1766,7 @@ public static class DellBiosCatalog
         Add("uefinwstack", "مكدس الشبكة لـ UEFI (UEFI Network Stack)",
             "يفعّل بروتوكولات الشبكة داخل بيئة UEFI للإقلاع الشبكي.",
             DellBiosCategory.WirelessAndNetwork, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 35);
+            commonValues: ["Enable", "Disable"], displayOrder: 35);
 
         Add("macaddrpassthru", "تمرير عنوان MAC عبر قاعدة التوصيل (MAC Address Pass-Through)",
             "يحدد عنوان MAC المستخدم عند الاتصال عبر قاعدة التوصيل (فريد للجهاز أو للبطاقة المدمجة).",
@@ -1776,37 +1776,37 @@ public static class DellBiosCatalog
         Add("wlanautosense", "إيقاف الواي فاي تلقائياً عند توصيل كابل الشبكة (Control WLAN Radio)",
             "يطفئ الواي فاي تلقائياً بمجرد توصيل كابل إيثرنت سلكي.",
             DellBiosCategory.WirelessAndNetwork, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 45);
+            commonValues: ["Enable", "Disable"], displayOrder: 45);
 
         Add("wwanautosense", "إيقاف الاتصال الخلوي تلقائياً عند اتصال الشبكة",
             "يطفئ اتصال WWAN الخلوي عند توفر شبكة سلكية أو لاسلكية.",
             DellBiosCategory.WirelessAndNetwork, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 46);
+            commonValues: ["Enable", "Disable"], displayOrder: 46);
 
         Add("wirelessswitchwlanctrl", "تحكم زر اللاسلكي في الواي فاي",
             "يحدد هل يتحكم زر/مفتاح اللاسلكي في تشغيل وإيقاف الواي فاي.",
             DellBiosCategory.WirelessAndNetwork, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 50);
+            commonValues: ["Enable", "Disable"], displayOrder: 50);
 
         Add("wirelessswitchbluetoothctrl", "تحكم زر اللاسلكي في البلوتوث",
             "يحدد هل يتحكم زر/مفتاح اللاسلكي في تشغيل وإيقاف البلوتوث.",
             DellBiosCategory.WirelessAndNetwork, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 51);
+            commonValues: ["Enable", "Disable"], displayOrder: 51);
 
         Add("wirelessswitchcellularctrl", "تحكم زر اللاسلكي في الاتصال الخلوي",
             "يحدد هل يتحكم زر/مفتاح اللاسلكي في بطاقة الاتصال الخلوي.",
             DellBiosCategory.WirelessAndNetwork, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 52);
+            commonValues: ["Enable", "Disable"], displayOrder: 52);
 
         Add("wirelessswitchgps", "تحكم زر اللاسلكي في GPS",
             "يحدد هل يتحكم زر/مفتاح اللاسلكي في وحدة تحديد الموقع GPS.",
             DellBiosCategory.WirelessAndNetwork, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 53);
+            commonValues: ["Enable", "Disable"], displayOrder: 53);
 
         Add("wirelessswitchchanges", "السماح بتغيير إعدادات زر اللاسلكي",
             "يسمح أو يمنع تعديل سلوك مفتاح اللاسلكي.",
             DellBiosCategory.WirelessAndNetwork, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 54);
+            commonValues: ["Enable", "Disable"], displayOrder: 54);
 
         // ==================== 7. الأمان وكلمات المرور (SecurityAndPasswords) ====================
         Add("setuppwd", "كلمة مرور إعدادات البايوس (Admin / Setup Password)",
@@ -1831,39 +1831,39 @@ public static class DellBiosCatalog
             "يتحقق من التوقيع الرقمي لنظام التشغيل عند الإقلاع لحماية الجهاز من برمجيات الإقلاع الخبيثة (مطلوب لويندوز 11).",
             DellBiosCategory.SecurityAndPasswords, DellBiosRiskLevel.High,
             "تنبيه: تغيير Secure Boot قد يطلب مفتاح استرداد BitLocker إذا كان التشفير مفعّلاً على القرص.",
-            commonValues: ["Enabled", "Disabled"], displayOrder: 25);
+            commonValues: ["Enable", "Disable"], displayOrder: 25);
 
         Add("tpmsecurity", "شريحة الأمان TPM (TPM 2.0 Security)",
             "يفعّل شريحة الأمان المطلوبة لويندوز 11 وBitLocker وWindows Hello.",
             DellBiosCategory.SecurityAndPasswords, DellBiosRiskLevel.High,
             "تحذير: تعطيل TPM قد يمنع فتح الأقراص المشفرة بـ BitLocker أو تعطيل تسجيل الدخول بـ PIN.",
-            commonValues: ["Enabled", "Disabled"], displayOrder: 30);
+            commonValues: ["Enable", "Disable"], displayOrder: 30);
 
         Add("tpmactivation", "تفعيل عمل شريحة TPM (TPM Activation)",
             "يجعل شريحة TPM نشطة وجاهزة للاستخدام من قِبل نظام التشغيل.",
             DellBiosCategory.SecurityAndPasswords, DellBiosRiskLevel.High,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 31);
+            commonValues: ["Enable", "Disable"], displayOrder: 31);
 
         Add("sha256", "خوارزمية التشفير SHA-256 لشريحة TPM",
             "يفعّل بنك التشفير الحديث SHA-256 داخل شريحة TPM (موصى به).",
             DellBiosCategory.SecurityAndPasswords, DellBiosRiskLevel.Medium,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 32);
+            commonValues: ["Enable", "Disable"], displayOrder: 32);
 
         Add("tpmppipo", "السماح لأوامر نظام التشغيل بتفعيل TPM (PPI Bypass for Enable)",
             "يسمح لنظام التشغيل بتفعيل TPM دون طلب تأكيد يدوي على شاشة الإقلاع.",
             DellBiosCategory.SecurityAndPasswords, DellBiosRiskLevel.Medium,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 33);
+            commonValues: ["Enable", "Disable"], displayOrder: 33);
 
         Add("tpmppidpo", "السماح لأوامر نظام التشغيل بتعطيل TPM (PPI Bypass for Disable)",
             "يسمح لنظام التشغيل بتعطيل TPM دون طلب تأكيد يدوي على شاشة الإقلاع.",
             DellBiosCategory.SecurityAndPasswords, DellBiosRiskLevel.Medium,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 34);
+            commonValues: ["Enable", "Disable"], displayOrder: 34);
 
         Add("tpmppiclearoverride", "السماح لأوامر نظام التشغيل بمسح TPM (PPI Bypass for Clear)",
             "يسمح بمسح مفاتيح TPM دون تأكيد يدوي عند الإقلاع.",
             DellBiosCategory.SecurityAndPasswords, DellBiosRiskLevel.High,
             "تحذير: مسح TPM يحذف مفاتيح BitLocker وWindows Hello.",
-            commonValues: ["Enabled", "Disabled"], displayOrder: 35);
+            commonValues: ["Enable", "Disable"], displayOrder: 35);
 
         Add("uefibootpathsecurity", "حماية مسار إقلاع UEFI بكلمة المرور",
             "يطلب كلمة مرور المدير عند محاولة الإقلاع من مسار UEFI خارجي (مثل فلاشة USB).",
@@ -1873,17 +1873,17 @@ public static class DellBiosCatalog
         Add("adminsetuplockout", "قفل الدخول لشاشة البايوس لغير المدير (Admin Setup Lockout)",
             "يمنع فتح شاشة البايوس نهائياً بدون كلمة مرور المدير.",
             DellBiosCategory.SecurityAndPasswords, DellBiosRiskLevel.High,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 45);
+            commonValues: ["Enable", "Disable"], displayOrder: 45);
 
         Add("masterpasswordlockout", "تعطيل كلمة المرور الرئيسية (Master Password Lockout)",
             "يعطّل دعم كلمة المرور الرئيسية للاسترداد (Master Password).",
             DellBiosCategory.SecurityAndPasswords, DellBiosRiskLevel.High,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 46);
+            commonValues: ["Enable", "Disable"], displayOrder: 46);
 
         Add("passwordlock", "قفل تعديل كلمات المرور (Password Configuration Lock)",
             "يمنع تغيير كلمة مرور النظام والقرص الصلب دون كلمة مرور المدير.",
             DellBiosCategory.SecurityAndPasswords, DellBiosRiskLevel.Medium,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 47);
+            commonValues: ["Enable", "Disable"], displayOrder: 47);
 
         Add("passwordbypass", "تجاوز كلمة مرور النظام عند إعادة التشغيل (Password Bypass)",
             "يسمح بتجاوز طلب كلمة مرور النظام عند إعادة التشغيل من داخل ويندوز.",
@@ -1893,17 +1893,17 @@ public static class DellBiosCatalog
         Add("strongpassword", "فرض كلمة مرور قوية في البايوس (Strong Password)",
             "يشترط أن تحتوي كلمات مرور البايوس على أحرف كبيرة وصغيرة وأرقام.",
             DellBiosCategory.SecurityAndPasswords, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 49);
+            commonValues: ["Enable", "Disable"], displayOrder: 49);
 
         Add("cpuxdsupport", "حماية تنفيذ الذاكرة للمعالج (CPU XD Support)",
             "يمنع تنفيذ الشيفرات الخبيثة في مناطق البيانات بالذاكرة (يوصى بإبقائه مفعّلاً دائماً).",
             DellBiosCategory.SecurityAndPasswords, DellBiosRiskLevel.Medium,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 55);
+            commonValues: ["Enable", "Disable"], displayOrder: 55);
 
         Add("smmsecuritymitigation", "حماية وضع إدارة النظام (SMM Security Mitigation)",
             "يوفر حماية إضافية على مستوى المعالج ضد هجمات النظام منخفض المستوى.",
             DellBiosCategory.SecurityAndPasswords, DellBiosRiskLevel.Medium,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 56);
+            commonValues: ["Enable", "Disable"], displayOrder: 56);
 
         Add("softguarden", "حماية Intel SGX (Software Guard Extensions)",
             "يفعّل مناطق التنفيذ المعزولة في معالجات Intel لحماية البيانات الحساسة.",
@@ -1918,7 +1918,7 @@ public static class DellBiosCatalog
         Add("trustexecution", "تقنية التنفيذ الموثوق (Intel Trusted Execution / TXT)",
             "توفر بيئة إقلاع موثوقة على مستوى العتاد للأجهزة المؤسسية.",
             DellBiosCategory.SecurityAndPasswords, DellBiosRiskLevel.Medium,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 59);
+            commonValues: ["Enable", "Disable"], displayOrder: 59);
 
         Add("sfuenabled", "تحديثات البرنامج الثابت الموقّعة (Signed Firmware Update)",
             "يتحقق من التوقيع الرقمي لأي تحديث بايوس قبل تثبيته لحماية الجهاز.",
@@ -1928,28 +1928,28 @@ public static class DellBiosCatalog
         Add("capsulefirmwareupdate", "تحديث البايوس عبر Windows Update (UEFI Capsule Firmware Updates)",
             "يسمح بتثبيت تحديثات البايوس الرسمية تلقائياً عبر تحديثات ويندوز.",
             DellBiosCategory.SecurityAndPasswords, DellBiosRiskLevel.Medium,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 66);
+            commonValues: ["Enable", "Disable"], displayOrder: 66);
 
         Add("allowbiosdowngrade", "السماح بالرجوع لإصدار بايوس أقدم (BIOS Downgrade)",
             "يسمح أو يمنع تثبيت نسخة بايوس أقدم من النسخة المثبتة حالياً.",
             DellBiosCategory.SecurityAndPasswords, DellBiosRiskLevel.Medium,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 67);
+            commonValues: ["Enable", "Disable"], displayOrder: 67);
 
         // ==================== 8. الصيانة والإعدادات المتقدمة (AdvancedAndOther) ====================
         Add("biosrcvrfrmhdd", "استعادة البايوس من القرص الصلب (BIOS Recovery from Hard Drive)",
             "يسمح باستعادة البايوس تلقائياً من نسخة احتياطية على القرص في حال تلفه.",
             DellBiosCategory.AdvancedAndOther, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 10);
+            commonValues: ["Enable", "Disable"], displayOrder: 10);
 
         Add("biosautorcvr", "الاستعادة التلقائية للبايوس (BIOS Auto-Recovery)",
             "يُصلح البايوس تلقائياً عند اكتشاف تلف في الملف الأساسي أثناء الإقلاع.",
             DellBiosCategory.AdvancedAndOther, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 15);
+            commonValues: ["Enable", "Disable"], displayOrder: 15);
 
         Add("biosintegritycheck", "فحص سلامة البايوس دائماً (Always Perform Integrity Check)",
             "يجري فحصاً إضافياً لسلامة البايوس عند كل تشغيل.",
             DellBiosCategory.AdvancedAndOther, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 20);
+            commonValues: ["Enable", "Disable"], displayOrder: 20);
 
         Add("bioslogclear", "سجل أحداث البايوس (BIOS Event Log)",
             "إبقاء سجل أحداث البايوس أو مسحه عند إعادة التشغيل القادمة.",
@@ -1969,12 +1969,12 @@ public static class DellBiosCatalog
         Add("watchdogtimer", "مؤقت المراقبة (OS Watchdog Timer)",
             "يعيد تشغيل الجهاز تلقائياً إذا تجمد نظام التشغيل لفترة طويلة.",
             DellBiosCategory.AdvancedAndOther, DellBiosRiskLevel.Normal,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 40);
+            commonValues: ["Enable", "Disable"], displayOrder: 40);
 
         Add("usbprovision", "تهيئة Intel AMT عبر USB (USB Provisioning)",
             "يسمح بتهيئة إعدادات الإدارة المؤسسية عبر ذاكرة USB.",
             DellBiosCategory.AdvancedAndOther, DellBiosRiskLevel.Medium,
-            commonValues: ["Enabled", "Disabled"], displayOrder: 45);
+            commonValues: ["Enable", "Disable"], displayOrder: 45);
 
         Add("asset", "رقم الأصول (Asset Tag)",
             "معرّف نصي اختياري يُسجل في البايوس لتتبع الجهاز في الشركات أو الاستخدام الشخصي.",

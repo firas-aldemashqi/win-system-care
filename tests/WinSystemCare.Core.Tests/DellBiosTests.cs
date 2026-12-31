@@ -319,10 +319,20 @@ public class DellBiosTests
         Assert.Equal("23", hours[^1]);
 
         var inferredEnabled = DellBiosService.InferFallbackValues("Enabled", null);
-        Assert.Equal(["Enabled", "Disabled"], inferredEnabled);
+        Assert.Equal(["Enable", "Disable"], inferredEnabled);
 
         var inferredKeep = DellBiosService.InferFallbackValues("Keep", null);
         Assert.Equal(["Keep", "Clear"], inferredKeep);
+
+        Assert.Equal("Disable", DellBiosService.GetAlternateCliValue("Disabled"));
+        Assert.Equal("Disabled", DellBiosService.GetAlternateCliValue("Disable"));
+        Assert.Equal("Enable", DellBiosService.GetAlternateCliValue("Enabled"));
+        Assert.Equal("Enabled", DellBiosService.GetAlternateCliValue("Enable"));
+        Assert.Null(DellBiosService.GetAlternateCliValue("Raid"));
+
+        Assert.True(DellBiosLiveOption.AreValuesEquivalent("Enabled", "Enable"));
+        Assert.True(DellBiosLiveOption.AreValuesEquivalent("Disabled", "Disable"));
+        Assert.False(DellBiosLiveOption.AreValuesEquivalent("Enabled", "Disable"));
     }
 
     [Fact]

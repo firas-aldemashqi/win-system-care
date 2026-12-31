@@ -83,9 +83,26 @@ public sealed class DellBiosLiveOption
 
     public bool HasPendingChange =>
         PendingValue != null &&
-        !string.Equals(PendingValue.Trim(), CurrentValue.Trim(), StringComparison.OrdinalIgnoreCase);
+        !AreValuesEquivalent(PendingValue, CurrentValue);
 
     public string EffectiveValue => HasPendingChange ? PendingValue! : CurrentValue;
+
+    public static bool AreValuesEquivalent(string? a, string? b)
+    {
+        var na = NormalizeForCompare(a);
+        var nb = NormalizeForCompare(b);
+        return string.Equals(na, nb, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string NormalizeForCompare(string? value)
+    {
+        var trimmed = (value ?? string.Empty).Trim();
+        if (trimmed.Equals("enabled", StringComparison.OrdinalIgnoreCase))
+            return "enable";
+        if (trimmed.Equals("disabled", StringComparison.OrdinalIgnoreCase))
+            return "disable";
+        return trimmed;
+    }
 }
 
 public sealed class DellBootOrderItem
@@ -190,7 +207,7 @@ public sealed class DellBiosCachedOption
 
 public sealed class DellBiosCacheDocument
 {
-    public int SchemaVersion { get; set; } = 1;
+    public int SchemaVersion { get; set; } = 2;
     public DateTimeOffset ScannedAtUtc { get; set; }
     public DellSystemDetectionResult SystemInfo { get; set; } = new();
     public string CctkVersion { get; set; } = string.Empty;

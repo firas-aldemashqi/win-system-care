@@ -988,7 +988,7 @@ public sealed class DellBiosPanel : UserControl, INavigableSection
                     var rawVal = dropdownValues[i];
                     var display = DellBiosCatalog.TranslateValueAr(rawVal, opt.Metadata);
                     valueCombo.Items.Add(new ValueChoiceItem(rawVal, display));
-                    if (rawVal.Equals(opt.EffectiveValue, StringComparison.OrdinalIgnoreCase))
+                    if (DellBiosLiveOption.AreValuesEquivalent(rawVal, opt.EffectiveValue))
                         targetIdx = i;
                 }
                 if (valueCombo.Items.Count > 0)
@@ -1041,7 +1041,7 @@ public sealed class DellBiosPanel : UserControl, INavigableSection
                     : valueText.Text.Trim();
             }
 
-            if (string.Equals(newValue, selectedOption.CurrentValue.Trim(), StringComparison.OrdinalIgnoreCase))
+            if (DellBiosLiveOption.AreValuesEquivalent(newValue, selectedOption.CurrentValue))
             {
                 selectedOption.PendingValue = null;
                 RefreshSingleRow(selectedOption);
