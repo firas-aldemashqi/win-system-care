@@ -1,5 +1,12 @@
 namespace WinSystemCare.Core.Models;
 
+public enum AppInstallMode
+{
+    InstalledSetup,
+    PortableStandalone,
+    PortableLight
+}
+
 public sealed class UpdateCheckResult
 {
     public bool Success { get; init; }

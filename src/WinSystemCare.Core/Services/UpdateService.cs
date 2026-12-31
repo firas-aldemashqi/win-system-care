@@ -15,33 +15,73 @@ public sealed class UpdateService
 
     private static readonly HttpClient SharedHttpClient = CreateHttpClient();
 
+    public const string SetupInstallerAssetName = "WinSystemCare-Setup.exe";
+    public const string PortableStandaloneAssetName = "WinSystemCare.exe";
+    public const string PortableLightAssetName = "WinSystemCare-Light.exe";
+
     private static HttpClient CreateHttpClient()
     {
         var client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
-        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("WinSystemCare", "1.4"));
+        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("WinSystemCare", "1.7"));
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         return client;
     }
 
-    public static bool DetectIsLightEdition(string? executablePath)
+    /// <summary>
+    /// يكتشف ما إذا كانت الأداة تعمل من التثبيت الرسمي في مجلد البرامج (Inno Setup / ملفات غير مضغوطة)
+    /// أم كنسخة محمولة مستقلة أم نسخة محمولة خفيفة.
+    /// </summary>
+    public static AppInstallMode DetectInstallMode(string? executablePath)
     {
-        if (string.IsNullOrWhiteSpace(executablePath) || !File.Exists(executablePath))
-            return false;
+        if (string.IsNullOrWhiteSpace(executablePath))
+            return AppInstallMode.PortableStandalone;
 
         try
         {
-            // النسخة الخفيفة أقل من 5 ميجابايت، بينما النسخة المستقلة نحو 68 ميجابايت
-            return new FileInfo(executablePath).Length < 10L * 1024L * 1024L;
+            var dir = Path.GetDirectoryName(executablePath);
+            if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir))
+            {
+                if (File.Exists(Path.Combine(dir, "unins000.exe")) ||
+                    File.Exists(Path.Combine(dir, "WinSystemCare.Core.dll")))
+                {
+                    return AppInstallMode.InstalledSetup;
+                }
+            }
+
+            if (File.Exists(executablePath))
+            {
+                // النسخة المحمولة الخفيفة أقل من 10 ميجابايت ولا توجد بجانبها مكتبات غير مضغوطة
+                if (new FileInfo(executablePath).Length < 10L * 1024L * 1024L)
+                    return AppInstallMode.PortableLight;
+            }
         }
         catch
         {
-            return false;
+            // تجاهل آمن
         }
+
+        return AppInstallMode.PortableStandalone;
+    }
+
+    public static bool DetectIsLightEdition(string? executablePath)
+    {
+        return DetectInstallMode(executablePath) == AppInstallMode.PortableLight;
+    }
+
+    public Task<UpdateCheckResult> CheckForUpdateAsync(
+        Version currentVersion,
+        bool isLightEdition,
+        CancellationToken cancellationToken = default)
+    {
+        return CheckForUpdateAsync(
+            currentVersion,
+            isLightEdition ? AppInstallMode.PortableLight : AppInstallMode.PortableStandalone,
+            cancellationToken);
     }
 
     public async Task<UpdateCheckResult> CheckForUpdateAsync(
         Version currentVersion,
-        bool isLightEdition,
+        AppInstallMode installMode,
         CancellationToken cancellationToken = default)
     {
         try
@@ -70,7 +110,7 @@ public sealed class UpdateService
             }
 
             var json = await resp.Content.ReadAsStringAsync(cancellationToken);
-            return ParseLatestReleaseJson(json, currentVersion, isLightEdition);
+            return ParseLatestReleaseJson(json, currentVersion, installMode);
         }
         catch (TaskCanceledException)
         {
@@ -94,6 +134,14 @@ public sealed class UpdateService
 
     public static UpdateCheckResult ParseLatestReleaseJson(string json, Version currentVersion, bool isLightEdition)
     {
+        return ParseLatestReleaseJson(
+            json,
+            currentVersion,
+            isLightEdition ? AppInstallMode.PortableLight : AppInstallMode.PortableStandalone);
+    }
+
+    public static UpdateCheckResult ParseLatestReleaseJson(string json, Version currentVersion, AppInstallMode installMode)
+    {
         try
         {
             using var doc = JsonDocument.Parse(json);
@@ -111,7 +159,12 @@ public sealed class UpdateService
             }
 
             var latestVersion = ParseTagToVersion(tag);
-            var preferredFileName = isLightEdition ? "WinSystemCare-Light.exe" : "WinSystemCare.exe";
+            var preferredFileName = installMode switch
+            {
+                AppInstallMode.InstalledSetup => SetupInstallerAssetName,
+                AppInstallMode.PortableLight => PortableLightAssetName,
+                _ => PortableStandaloneAssetName
+            };
 
             string assetName = string.Empty;
             string assetUrl = string.Empty;
@@ -142,7 +195,7 @@ public sealed class UpdateService
                         assetUrl = url;
                         assetSize = size;
                     }
-                    else if (name.Equals("WinSystemCare.exe", StringComparison.OrdinalIgnoreCase))
+                    else if (name.Equals(PortableStandaloneAssetName, StringComparison.OrdinalIgnoreCase))
                     {
                         fallbackName = name;
                         fallbackUrl = url;
@@ -264,6 +317,64 @@ public sealed class UpdateService
         }
     }
 
+    public static OperationOutcome LaunchUpdate(
+        UpdateCheckResult update,
+        string downloadedExePath,
+        string currentExePath,
+        int currentProcessId)
+    {
+        if (update.AssetFileName.Equals(SetupInstallerAssetName, StringComparison.OrdinalIgnoreCase) ||
+            DetectInstallMode(currentExePath) == AppInstallMode.InstalledSetup)
+        {
+            return LaunchInstallerUpgrade(downloadedExePath);
+        }
+
+        return LaunchInPlaceUpdateScript(downloadedExePath, currentExePath, currentProcessId);
+    }
+
+    /// <summary>
+    /// يرقّي النسخة المثبّتة رسمياً عبر مثبّت Inno Setup مباشرة وبشكل صامت ونظيف دون أي سكربت مؤقت.
+    /// </summary>
+    public static OperationOutcome LaunchInstallerUpgrade(string downloadedSetupPath)
+    {
+        if (!OperatingSystem.IsWindows())
+            return new OperationOutcome { Success = false, MessageAr = "التحديث التلقائي المباشر متاح على نظام ويندوز فقط." };
+
+        if (!File.Exists(downloadedSetupPath))
+            return new OperationOutcome { Success = false, MessageAr = "ملف مثبّت التحديث المحمّل غير موجود." };
+
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = downloadedSetupPath,
+                UseShellExecute = false
+            };
+            psi.ArgumentList.Add("/VERYSILENT");
+            psi.ArgumentList.Add("/SUPPRESSMSGBOXES");
+            psi.ArgumentList.Add("/NORESTART");
+            psi.ArgumentList.Add("/CLOSEAPPLICATIONS");
+            psi.ArgumentList.Add("/LAUNCHAFTER");
+
+            Process.Start(psi);
+
+            return new OperationOutcome
+            {
+                Success = true,
+                MessageAr = "جارٍ ترقية أداة صيانة النظام عبر المثبّت الرسمي وإعادة تشغيلها تلقائياً..."
+            };
+        }
+        catch (Exception ex)
+        {
+            return new OperationOutcome
+            {
+                Success = false,
+                MessageAr = "تعذر تشغيل مثبّت التحديث الرسمي.",
+                TechnicalDetails = ex.Message
+            };
+        }
+    }
+
     public static OperationOutcome LaunchInPlaceUpdateScript(string downloadedExePath, string currentExePath, int currentProcessId)
     {
         if (!OperatingSystem.IsWindows())
@@ -274,45 +385,43 @@ public sealed class UpdateService
 
         try
         {
-            var scriptPath = Path.Combine(Path.GetTempPath(), $"wsc_apply_update_{Guid.NewGuid():N}.ps1");
-            var safeSrc = downloadedExePath.Replace("'", "''");
-            var safeDst = currentExePath.Replace("'", "''");
-            var safeBackup = (currentExePath + ".old").Replace("'", "''");
+            var scriptPath = Path.Combine(Path.GetTempPath(), $"wsc_apply_update_{Guid.NewGuid():N}.cmd");
+            var safeSrc = downloadedExePath.Replace("\"", string.Empty);
+            var safeDst = currentExePath.Replace("\"", string.Empty);
+            var safeBackup = (currentExePath + ".old").Replace("\"", string.Empty);
 
-            var script = $$"""
-                $ErrorActionPreference = 'Stop'
-                $pidToWait = {{currentProcessId}}
-                for ($i = 0; $i -lt 40; $i++) {
-                    if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) { break }
-                    Start-Sleep -Milliseconds 300
-                }
-                $src = '{{safeSrc}}'
-                $dst = '{{safeDst}}'
-                $bak = '{{safeBackup}}'
-                try {
-                    if (Test-Path -LiteralPath $bak) { Remove-Item -LiteralPath $bak -Force -ErrorAction SilentlyContinue }
-                    if (Test-Path -LiteralPath $dst) { Move-Item -LiteralPath $dst -Destination $bak -Force }
-                    Move-Item -LiteralPath $src -Destination $dst -Force
-                    if (Test-Path -LiteralPath $bak) { Remove-Item -LiteralPath $bak -Force -ErrorAction SilentlyContinue }
-                    Start-Process -FilePath $dst
-                } catch {
-                    if ((Test-Path -LiteralPath $bak) -and -not (Test-Path -LiteralPath $dst)) {
-                        Move-Item -LiteralPath $bak -Destination $dst -Force -ErrorAction SilentlyContinue
-                    }
-                } finally {
-                    Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
-                }
+            var script = $"""
+                @echo off
+                setlocal
+                for /L %%i in (1,1,30) do (
+                  tasklist /FI "PID eq {currentProcessId}" 2>NUL | find /I "{currentProcessId}" >NUL
+                  if errorlevel 1 goto apply
+                  timeout /t 1 /nobreak >NUL
+                )
+                :apply
+                if exist "{safeBackup}" del /f /q "{safeBackup}" >NUL 2>&1
+                if exist "{safeDst}" move /y "{safeDst}" "{safeBackup}" >NUL 2>&1
+                move /y "{safeSrc}" "{safeDst}" >NUL 2>&1
+                if errorlevel 1 (
+                  if exist "{safeBackup}" move /y "{safeBackup}" "{safeDst}" >NUL 2>&1
+                ) else (
+                  if exist "{safeBackup}" del /f /q "{safeBackup}" >NUL 2>&1
+                )
+                start "" "{safeDst}"
+                del /f /q "%~f0" >NUL 2>&1
                 """;
 
             File.WriteAllText(scriptPath, script, Encoding.UTF8);
 
-            Process.Start(new ProcessStartInfo
+            var psi = new ProcessStartInfo
             {
-                FileName = "powershell.exe",
-                Arguments = $"-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File \"{scriptPath}\"",
+                FileName = "cmd.exe",
                 UseShellExecute = false,
                 CreateNoWindow = true
-            });
+            };
+            psi.ArgumentList.Add("/c");
+            psi.ArgumentList.Add(scriptPath);
+            Process.Start(psi);
 
             return new OperationOutcome
             {

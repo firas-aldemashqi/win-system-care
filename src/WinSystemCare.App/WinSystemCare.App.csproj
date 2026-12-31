@@ -9,12 +9,16 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <RootNamespace>WinSystemCare.App</RootNamespace>
     <AssemblyName>WinSystemCare</AssemblyName>
-    <Product>أداة صيانة النظام</Product>
-    <Description>أداة صيانة شاملة لنظام ويندوز متوافقة مع قارئ الشاشة NVDA</Description>
-    <Version>1.6.0</Version>
+    <AssemblyTitle>أداة صيانة النظام</AssemblyTitle>
+    <Product>أداة صيانة النظام (WinSystemCare)</Product>
+    <Company>Firas Aldemashqi</Company>
+    <Authors>Firas Aldemashqi</Authors>
+    <Copyright>Copyright (c) 2026 Firas Aldemashqi</Copyright>
+    <Description>أداة صيانة شاملة لنظام ويندوز متوافقة بالكامل مع قارئ الشاشة NVDA</Description>
+    <Version>1.7.0</Version>
+    <AssemblyVersion>1.7.0.0</AssemblyVersion>
+    <FileVersion>1.7.0.0</FileVersion>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
-    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
   </PropertyGroup>
 
   <ItemGroup>

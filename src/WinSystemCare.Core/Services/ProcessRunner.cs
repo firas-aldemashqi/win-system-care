@@ -100,16 +100,19 @@ public static class ProcessRunner
         return new CommandResult(process.ExitCode, await stdOutTask, await stdErrTask);
     }
 
+    /// <summary>
+    /// يشغّل أوامر PowerShell بصيغة نصية واضحة ونظيفة عبر ArgumentList
+    /// دون استخدام -EncodedCommand أو -ExecutionPolicy Bypass لتجنب إنذارات أمن Windows الكاذبة.
+    /// </summary>
     public static Task<CommandResult> RunPowerShellAsync(
         string script,
         CancellationToken cancellationToken = default,
         int timeoutMs = 120_000)
     {
-        var wrapped = $"[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $ProgressPreference = 'SilentlyContinue'; {script}";
-        var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(wrapped));
-        return RunAsync(
+        var wrapped = $"[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $ProgressPreference = 'SilentlyContinue'\n{script}";
+        return RunWithArgumentListAsync(
             "powershell.exe",
-            $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {encoded}",
+            ["-NoProfile", "-NonInteractive", "-Command", wrapped],
             cancellationToken,
             timeoutMs);
     }

@@ -34,18 +34,28 @@ jobs:
       - name: Run unit tests
         run: dotnet test WinSystemCare.sln -c Release --no-build --verbosity normal
 
-      - name: Publish Standalone and Light Windows x64 executables
+      - name: Publish Installer, Portable Standalone, and Light Windows x64 builds
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force -Path release-assets | Out-Null
 
+          # 1. النسخة الرسمية غير المضغوطة للمثبّت (تُثبّت في Program Files كبرنامج ويندوز قياسي)
           dotnet publish src/WinSystemCare.App/WinSystemCare.App.csproj `
             -c Release -r win-x64 --self-contained true `
-            -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true `
+            -p:PublishSingleFile=false `
+            -p:DebugType=none -p:DebugSymbols=false `
+            -o publish/installed
+
+          # 2. النسخة المحمولة المستقلة (بدون ضغط الملف الواحد لتقليل إنذارات مضادات الفيروسات)
+          dotnet publish src/WinSystemCare.App/WinSystemCare.App.csproj `
+            -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=false `
             -p:IncludeNativeLibrariesForSelfExtract=true `
             -p:DebugType=none -p:DebugSymbols=false `
             -o publish/standalone
 
+          # 3. النسخة المحمولة الخفيفة (تتطلب .NET 8 Desktop Runtime)
           dotnet publish src/WinSystemCare.App/WinSystemCare.App.csproj `
             -c Release -r win-x64 -p:SelfContained=false `
             -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=false `
@@ -56,9 +66,41 @@ jobs:
           Copy-Item publish/standalone/WinSystemCare.exe release-assets/WinSystemCare.exe
           Copy-Item publish/light/WinSystemCare.exe release-assets/WinSystemCare-Light.exe
 
+          # 4. بناء المثبّت الرسمي العربي عبر Inno Setup 6
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          if (-not (Test-Path $iscc)) {
+            throw "Inno Setup compiler (ISCC.exe) not found."
+          }
+
+          [xml]$csproj = Get-Content "src/WinSystemCare.App/WinSystemCare.App.csproj"
+          $appVersion = ($csproj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1).Trim()
+          if ([string]::IsNullOrWhiteSpace($appVersion)) { $appVersion = "1.7.0" }
+
+          $innoDir = Split-Path $iscc -Parent
+          $builtInArabic = Join-Path $innoDir "Languages\Arabic.isl"
+          if (Test-Path $builtInArabic) {
+            $arabicArg = "/DArabicIslFile=compiler:Languages\Arabic.isl"
+          } else {
+            $arabicArg = "/DArabicIslFile=Arabic.isl"
+          }
+
+          & $iscc "/DMyAppVersion=$appVersion" $arabicArg "installer\WinSystemCare.iss"
+          if ($LASTEXITCODE -ne 0) {
+            throw "ISCC.exe failed with exit code $LASTEXITCODE"
+          }
+
+          if (-not (Test-Path "release-assets/WinSystemCare-Setup.exe")) {
+            throw "WinSystemCare-Setup.exe was not generated."
+          }
+
+          $hSetup = (Get-FileHash release-assets/WinSystemCare-Setup.exe -Algorithm SHA256).Hash
           $h1 = (Get-FileHash release-assets/WinSystemCare.exe -Algorithm SHA256).Hash
           $h2 = (Get-FileHash release-assets/WinSystemCare-Light.exe -Algorithm SHA256).Hash
           @(
+            "$hSetup  WinSystemCare-Setup.exe",
             "$h1  WinSystemCare.exe",
             "$h2  WinSystemCare-Light.exe"
           ) | Set-Content -Path release-assets/SHA256SUMS.txt -Encoding UTF8
@@ -83,6 +125,7 @@ jobs:
             "### أداة صيانة النظام ($tag)" | Set-Content -Path release-notes.md -Encoding UTF8
           }
           gh release create $tag `
+            release-assets/WinSystemCare-Setup.exe `
             release-assets/WinSystemCare.exe `
             release-assets/WinSystemCare-Light.exe `
             release-assets/SHA256SUMS.txt `

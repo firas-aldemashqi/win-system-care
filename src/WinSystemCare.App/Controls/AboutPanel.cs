@@ -14,7 +14,7 @@ public sealed class AboutPanel : UserControl, INavigableSection
     private readonly SettingsHubPanel _hub;
 
     private readonly Version _currentVersion;
-    private readonly bool _isLightEdition;
+    private readonly AppInstallMode _installMode;
 
     // 1. صفحة البحث عن تحديثات
     private readonly Label _updateStatusLabel;
@@ -60,9 +60,9 @@ public sealed class AboutPanel : UserControl, INavigableSection
         _statusCallback = statusCallback;
         _requestAppExitCallback = requestAppExitCallback;
 
-        var rawVer = Assembly.GetExecutingAssembly().GetName().Version ?? new Version(1, 4, 0);
+        var rawVer = Assembly.GetExecutingAssembly().GetName().Version ?? new Version(1, 7, 0);
         _currentVersion = new Version(rawVer.Major, rawVer.Minor, Math.Max(0, rawVer.Build));
-        _isLightEdition = UpdateService.DetectIsLightEdition(Environment.ProcessPath ?? Application.ExecutablePath);
+        _installMode = UpdateService.DetectInstallMode(Environment.ProcessPath ?? Application.ExecutablePath);
 
         NvdaHelper.ApplyRtlDefaults(this);
         Dock = DockStyle.Fill;
@@ -134,7 +134,7 @@ public sealed class AboutPanel : UserControl, INavigableSection
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        var editionAr = _isLightEdition ? "النسخة الخفيفة" : "النسخة الكاملة";
+        var editionAr = GetEditionLabelAr();
         var statusLabel = new Label
         {
             Text = $"الإصدار الحالي: {UpdateService.FormatVersion(_currentVersion)} ({editionAr}).",
@@ -321,7 +321,7 @@ public sealed class AboutPanel : UserControl, INavigableSection
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        var editionAr = _isLightEdition ? "النسخة الخفيفة" : "النسخة الكاملة";
+        var editionAr = GetEditionLabelAr();
 
         layout.Controls.Add(NvdaHelper.CreateHeading("أداة صيانة النظام"), 0, 0);
         layout.Controls.Add(new Label
@@ -358,6 +358,13 @@ public sealed class AboutPanel : UserControl, INavigableSection
         return textBox;
     }
 
+    private string GetEditionLabelAr() => _installMode switch
+    {
+        AppInstallMode.InstalledSetup => "النسخة المثبّتة الرسمية",
+        AppInstallMode.PortableLight => "النسخة المحمولة الخفيفة",
+        _ => "النسخة المحمولة المستقلة"
+    };
+
     /// <summary>
     /// فحص هادئ عند بدء التشغيل (لا يعرض أي رسالة إذا كان الإصدار محدثاً).
     /// </summary>
@@ -369,7 +376,7 @@ public sealed class AboutPanel : UserControl, INavigableSection
         _isChecking = true;
         try
         {
-            var result = await _updateService.CheckForUpdateAsync(_currentVersion, _isLightEdition);
+            var result = await _updateService.CheckForUpdateAsync(_currentVersion, _installMode);
             _latestResult = result;
             ApplyResultToViews(result, focusUpdateNotes: false);
             return result;
@@ -409,7 +416,7 @@ public sealed class AboutPanel : UserControl, INavigableSection
 
         try
         {
-            var result = await _updateService.CheckForUpdateAsync(_currentVersion, _isLightEdition);
+            var result = await _updateService.CheckForUpdateAsync(_currentVersion, _installMode);
             _latestResult = result;
             ApplyResultToViews(result, focusUpdateNotes: !silentIfUpToDate);
 
@@ -451,7 +458,7 @@ public sealed class AboutPanel : UserControl, INavigableSection
         _changelogBox.Text = "جارٍ تحميل سجل التغييرات لآخر إصدار...";
         try
         {
-            var result = await _updateService.CheckForUpdateAsync(_currentVersion, _isLightEdition);
+            var result = await _updateService.CheckForUpdateAsync(_currentVersion, _installMode);
             _latestResult = result;
             if (result.Success)
             {
@@ -570,7 +577,7 @@ public sealed class AboutPanel : UserControl, INavigableSection
             _logger.Append("التحديثات", $"تثبيت الإصدار {_latestResult.LatestTag}", true, "تم التنزيل بنجاح وجارٍ تطبيق التحديث.");
 
             var currentExe = Environment.ProcessPath ?? Application.ExecutablePath;
-            var applyRes = UpdateService.LaunchInPlaceUpdateScript(downloadedPath, currentExe, Environment.ProcessId);
+            var applyRes = UpdateService.LaunchUpdate(_latestResult, downloadedPath, currentExe, Environment.ProcessId);
             if (!applyRes.Success)
             {
                 _updateStatusLabel.Text = applyRes.MessageAr;
