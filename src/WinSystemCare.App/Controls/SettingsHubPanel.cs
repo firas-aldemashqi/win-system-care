@@ -19,21 +19,26 @@ public sealed class HubSubPage
 }
 
 /// <summary>
-/// عنصر تنقل موحّد بنمط «إعدادات ويندوز»:
-/// يعرض قائمة فرعية عمودية واضحة (الاسم + الوصف) تفتح بالضغط على Enter أو مسافة،
-/// ومع شريط مسار وزر رجوع (Escape / Alt+سهم يمين) يعيد التركيز لنفس العنصر في NVDA.
+/// عنصر تنقل موحّد بتخطيط مزدوج متوازن (Master-Detail RTL):
+/// شريط جانبي فرعي بعرض مقارب للشريط الرئيسي (~275 بكسل) يعرض أسماء الأقسام الفرعية بوضوح،
+/// وبقية الشاشة على اليسار مفتوحة دائماً لعرض وصف القسم أو فتح مكوناته وأدواته مباشرة.
+/// متوافق بصرياً للمبصرين وسمعياً بالكامل مع NVDA (Enter/مسافة للفتح، Escape/Alt+سهم يمين للرجوع للقائمة الفرعية).
 /// </summary>
 public sealed class SettingsHubPanel : UserControl, INavigableSection
 {
     private readonly string _sectionTitleAr;
+    private readonly string _sectionSubtitleAr;
     private readonly List<HubSubPage> _pages = [];
 
-    private readonly Panel _hubView;
-    private readonly ListView _hubList;
-
-    private readonly Panel _detailView;
-    private readonly Button _backButton;
+    private readonly ListBox _subNavList;
+    private readonly Button _backToSubNavBtn;
     private readonly Label _breadcrumbLabel;
+
+    private readonly Panel _previewPanel;
+    private readonly Label _previewTitleLabel;
+    private readonly TextBox _previewDescBox;
+    private readonly Button _openSelectedBtn;
+
     private readonly Panel _detailContentHost;
 
     private int _activePageIndex = -1;
@@ -44,89 +49,207 @@ public sealed class SettingsHubPanel : UserControl, INavigableSection
     public SettingsHubPanel(string sectionTitleAr, string sectionSubtitleAr)
     {
         _sectionTitleAr = sectionTitleAr;
+        _sectionSubtitleAr = sectionSubtitleAr;
         NvdaHelper.ApplyRtlDefaults(this);
         Dock = DockStyle.Fill;
         AccessibleName = sectionTitleAr;
 
-        // 1. عرض القائمة الفرعية (مثل قائمة خيارات "النظام" في إعدادات ويندوز)
-        _hubView = new Panel { Dock = DockStyle.Fill, Padding = new Padding(12) };
-        var hubLayout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
-        hubLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        hubLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
-        hubLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-
-        hubLayout.Controls.Add(NvdaHelper.CreateHeading(sectionTitleAr), 0, 0);
-        hubLayout.Controls.Add(new Label
+        // تخطيط مزدوج (RTL): العمود 0 (يمين) للشريط الفرعي بعرض ~275 بكسل، العمود 1 (يسار) لبقية الشاشة
+        var rootLayout = new TableLayoutPanel
         {
-            Text = sectionSubtitleAr,
             Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleRight,
-            AccessibleName = sectionSubtitleAr
-        }, 0, 1);
+            ColumnCount = 2,
+            RowCount = 1,
+            RightToLeft = RightToLeft.Yes
+        };
+        rootLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 275));
+        rootLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        rootLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        _hubList = NvdaHelper.CreateAccessibleListView(
-            $"خيارات {sectionTitleAr}",
-            $"تصفح خيارات {sectionTitleAr} بالأسهم، واضغط Enter أو مسافة لفتح الأداة المطلوبة");
-        _hubList.Columns.Add("الأداة / القسم الفرعي", 260);
-        _hubList.Columns.Add("الوصف", 580);
-        _hubList.KeyDown += async (_, e) =>
+        // =================== 1. الشريط الفرعي (اليمين) ===================
+        var subNavContainer = new Panel
         {
-            if ((e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) && _hubList.SelectedIndices.Count > 0)
+            Dock = DockStyle.Fill,
+            Padding = new Padding(8, 10, 8, 10),
+            BorderStyle = BorderStyle.FixedSingle
+        };
+        var subNavLayout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 2
+        };
+        subNavLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        subNavLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        var subHeading = NvdaHelper.CreateHeading(sectionTitleAr);
+        subHeading.Padding = new Padding(0, 0, 0, 6);
+
+        _subNavList = new ListBox
+        {
+            Dock = DockStyle.Fill,
+            IntegralHeight = false,
+            BorderStyle = BorderStyle.FixedSingle,
+            AccessibleName = $"الأقسام الفرعية في {sectionTitleAr}",
+            AccessibleDescription = $"تصفح الأقسام الفرعية في {sectionTitleAr} بالأسهم، واضغط Enter أو مسافة لفتح الأداة في المساحة المجاورة"
+        };
+
+        _subNavList.SelectedIndexChanged += (_, _) =>
+        {
+            if (_subNavList.SelectedIndex >= 0 && _subNavList.SelectedIndex < _pages.Count)
+            {
+                _lastSelectedHubIndex = _subNavList.SelectedIndex;
+                UpdatePreviewCard(_subNavList.SelectedIndex);
+            }
+        };
+
+        _subNavList.KeyDown += async (_, e) =>
+        {
+            if ((e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) && _subNavList.SelectedIndex >= 0)
             {
                 e.Handled = true;
                 e.SuppressKeyPress = true;
-                await OpenPageAsync(_hubList.SelectedIndices[0]);
+                await OpenPageAsync(_subNavList.SelectedIndex);
             }
         };
-        _hubList.MouseClick += async (_, e) =>
+
+        _subNavList.MouseClick += async (_, e) =>
         {
-            var hit = _hubList.HitTest(e.Location);
-            if (hit.Item != null)
+            int idx = _subNavList.IndexFromPoint(e.Location);
+            if (idx >= 0 && idx < _pages.Count)
             {
-                await OpenPageAsync(hit.Item.Index);
+                _subNavList.SelectedIndex = idx;
+                await OpenPageAsync(idx);
             }
         };
 
-        hubLayout.Controls.Add(_hubList, 0, 2);
-        _hubView.Controls.Add(hubLayout);
+        subNavLayout.Controls.Add(subHeading, 0, 0);
+        subNavLayout.Controls.Add(_subNavList, 0, 1);
+        subNavContainer.Controls.Add(subNavLayout);
 
-        // 2. عرض الصفحة الفرعية مع شريط مسار وزر رجوع
-        _detailView = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10), Visible = false };
-        var detailLayout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
-        detailLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
-        detailLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        // =================== 2. مساحة المحتوى والعمل (اليسار — بقية الشاشة) ===================
+        var workspaceContainer = new Panel
+        {
+            Dock = DockStyle.Fill,
+            Padding = new Padding(10, 8, 10, 8)
+        };
+        var workspaceLayout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 2
+        };
+        workspaceLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+        workspaceLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        var headerBar = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 1, ColumnCount = 2 };
-        headerBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 215));
+        var headerBar = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            RowCount = 1,
+            RightToLeft = RightToLeft.Yes
+        };
         headerBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-
-        _backButton = NvdaHelper.CreateAccessibleButton(
-            $"رجوع إلى {sectionTitleAr}",
-            $"العودة إلى قائمة خيارات {sectionTitleAr} (Escape أو Alt+سهم يمين)",
-            (_, _) => TryGoBack(),
-            205);
-        _backButton.Dock = DockStyle.Fill;
+        headerBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
         _breadcrumbLabel = new Label
         {
             Dock = DockStyle.Fill,
             Font = NvdaHelper.HeadingFont,
             TextAlign = ContentAlignment.MiddleRight,
-            Padding = new Padding(8, 0, 8, 0),
-            AccessibleName = "مسار الصفحة الحالية"
+            Text = sectionTitleAr,
+            AccessibleName = "عنوان الصفحة الحالية"
         };
 
-        headerBar.Controls.Add(_backButton, 0, 0);
-        headerBar.Controls.Add(_breadcrumbLabel, 1, 0);
+        _backToSubNavBtn = NvdaHelper.CreateAccessibleButton(
+            "القائمة الفرعية (Esc)",
+            $"إرجاع التركيز إلى قائمة الأقسام الفرعية في {sectionTitleAr} (Escape أو Alt+سهم يمين)",
+            (_, _) => TryGoBack(),
+            175);
+        _backToSubNavBtn.Visible = false;
 
-        _detailContentHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 6, 0, 0) };
+        headerBar.Controls.Add(_breadcrumbLabel, 0, 0);
+        headerBar.Controls.Add(_backToSubNavBtn, 1, 0);
 
-        detailLayout.Controls.Add(headerBar, 0, 0);
-        detailLayout.Controls.Add(_detailContentHost, 0, 1);
-        _detailView.Controls.Add(detailLayout);
+        // بطاقة المعاينة والوصف (تظهر عند التصفح في الشريط الفرعي قبل الضغط على Enter)
+        _previewPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(6) };
+        var previewLayout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 4
+        };
+        previewLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        previewLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        previewLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        previewLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        Controls.Add(_detailView);
-        Controls.Add(_hubView);
+        var subtitleLbl = new Label
+        {
+            Text = sectionSubtitleAr,
+            AutoSize = true,
+            MaximumSize = new Size(800, 0),
+            Padding = new Padding(0, 0, 0, 10),
+            AccessibleName = sectionSubtitleAr
+        };
+
+        _previewTitleLabel = NvdaHelper.CreateHeading("اختر قسماً فرعياً من القائمة");
+        _previewTitleLabel.Padding = new Padding(0, 4, 0, 6);
+
+        _previewDescBox = new TextBox
+        {
+            Multiline = true,
+            ReadOnly = true,
+            ScrollBars = ScrollBars.Vertical,
+            Dock = DockStyle.Fill,
+            BackColor = SystemColors.Window,
+            AccessibleName = "وصف القسم الفرعي المحدد",
+            Text = sectionSubtitleAr
+        };
+
+        var previewBtnRow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.RightToLeft,
+            AutoSize = true,
+            Padding = new Padding(0, 10, 0, 0)
+        };
+        _openSelectedBtn = NvdaHelper.CreateAccessibleButton(
+            "فتح القسم المحدد",
+            "فتح مكونات القسم الفرعي المحدد والانتقال إليه مباشرة",
+            async (_, _) =>
+            {
+                if (_subNavList.SelectedIndex >= 0)
+                    await OpenPageAsync(_subNavList.SelectedIndex);
+            },
+            175);
+        previewBtnRow.Controls.Add(_openSelectedBtn);
+
+        previewLayout.Controls.Add(subtitleLbl, 0, 0);
+        previewLayout.Controls.Add(_previewTitleLabel, 0, 1);
+        previewLayout.Controls.Add(_previewDescBox, 0, 2);
+        previewLayout.Controls.Add(previewBtnRow, 0, 3);
+        _previewPanel.Controls.Add(previewLayout);
+
+        // حاوية محتوى القسم الفرعي المفتوح
+        _detailContentHost = new Panel
+        {
+            Dock = DockStyle.Fill,
+            Padding = new Padding(0, 4, 0, 0),
+            Visible = false
+        };
+
+        var contentStack = new Panel { Dock = DockStyle.Fill };
+        contentStack.Controls.Add(_detailContentHost);
+        contentStack.Controls.Add(_previewPanel);
+
+        workspaceLayout.Controls.Add(headerBar, 0, 0);
+        workspaceLayout.Controls.Add(contentStack, 0, 1);
+        workspaceContainer.Controls.Add(workspaceLayout);
+
+        rootLayout.Controls.Add(subNavContainer, 0, 0);
+        rootLayout.Controls.Add(workspaceContainer, 1, 0);
+        Controls.Add(rootLayout);
     }
 
     public void AddSubPage(string titleAr, string descriptionAr, Control content, Func<Task>? onOpenedAsync = null)
@@ -140,15 +263,12 @@ public sealed class SettingsHubPanel : UserControl, INavigableSection
             OnOpenedAsync = onOpenedAsync
         };
         _pages.Add(page);
+        _subNavList.Items.Add(titleAr);
 
-        var row = new ListViewItem(titleAr);
-        row.SubItems.Add(descriptionAr);
-        _hubList.Items.Add(row);
-
-        if (_hubList.Items.Count == 1)
+        if (_subNavList.Items.Count == 1)
         {
-            _hubList.Items[0].Selected = true;
-            _hubList.Items[0].Focused = true;
+            _subNavList.SelectedIndex = 0;
+            UpdatePreviewCard(0);
         }
     }
 
@@ -156,11 +276,15 @@ public sealed class SettingsHubPanel : UserControl, INavigableSection
     {
         _activePageIndex = -1;
         _lastSelectedHubIndex = 0;
-        _detailView.Visible = false;
-        _hubView.Visible = true;
+        _detailContentHost.Visible = false;
         _detailContentHost.Controls.Clear();
+        _previewPanel.Visible = true;
+        _backToSubNavBtn.Visible = false;
+        _breadcrumbLabel.Text = _sectionTitleAr;
         _pages.Clear();
-        _hubList.Items.Clear();
+        _subNavList.Items.Clear();
+        _previewTitleLabel.Text = "اختر قسماً فرعياً من القائمة";
+        _previewDescBox.Text = _sectionSubtitleAr;
     }
 
     public async Task OpenPageAsync(int index)
@@ -170,20 +294,24 @@ public sealed class SettingsHubPanel : UserControl, INavigableSection
 
         _lastSelectedHubIndex = index;
         _activePageIndex = index;
+        if (_subNavList.SelectedIndex != index)
+            _subNavList.SelectedIndex = index;
+
         var page = _pages[index];
 
         _breadcrumbLabel.Text = $"{_sectionTitleAr}  ←  {page.TitleAr}";
         _breadcrumbLabel.AccessibleName = $"{_sectionTitleAr}، {page.TitleAr}";
+        _backToSubNavBtn.Visible = true;
 
         _detailContentHost.SuspendLayout();
         _detailContentHost.Controls.Clear();
         _detailContentHost.Controls.Add(page.Content);
         _detailContentHost.ResumeLayout();
 
-        _hubView.Visible = false;
-        _detailView.Visible = true;
+        _previewPanel.Visible = false;
+        _detailContentHost.Visible = true;
 
-        // نقل التركيز لأول عنصر تفاعلي داخل الأداة الفرعية
+        // نقل التركيز لأول عنصر تفاعلي داخل الأداة الفرعية مع بقاء الشريط الفرعي ظاهراً بجانبها
         page.Content.Focus();
         page.Content.SelectNextControl(page.Content, forward: true, tabStopOnly: true, nested: true, wrap: true);
 
@@ -201,10 +329,13 @@ public sealed class SettingsHubPanel : UserControl, INavigableSection
             return false;
 
         _activePageIndex = -1;
-        _detailView.Visible = false;
-        _hubView.Visible = true;
+        _detailContentHost.Visible = false;
+        _previewPanel.Visible = true;
+        _backToSubNavBtn.Visible = false;
+        _breadcrumbLabel.Text = _sectionTitleAr;
 
         FocusHubItem(_lastSelectedHubIndex);
+        UpdatePreviewCard(_lastSelectedHubIndex);
         NvdaHelper.Announce(this, $"العودة إلى قائمة: {_sectionTitleAr}");
         return true;
     }
@@ -212,8 +343,12 @@ public sealed class SettingsHubPanel : UserControl, INavigableSection
     public void ResetToHub()
     {
         _activePageIndex = -1;
-        _detailView.Visible = false;
-        _hubView.Visible = true;
+        _detailContentHost.Visible = false;
+        _previewPanel.Visible = true;
+        _backToSubNavBtn.Visible = false;
+        _breadcrumbLabel.Text = _sectionTitleAr;
+        if (_pages.Count > 0)
+            UpdatePreviewCard(Math.Clamp(_lastSelectedHubIndex, 0, _pages.Count - 1));
     }
 
     public void FocusPrimaryControl()
@@ -230,14 +365,23 @@ public sealed class SettingsHubPanel : UserControl, INavigableSection
         }
     }
 
+    private void UpdatePreviewCard(int index)
+    {
+        if (index < 0 || index >= _pages.Count)
+            return;
+
+        var page = _pages[index];
+        _previewTitleLabel.Text = page.TitleAr;
+        _previewDescBox.Text =
+            $"{page.DescriptionAr}\r\n\r\n" +
+            "اضغط Enter أو مسافة (أو زر «فتح القسم المحدد» أدناه) لفتح مكونات هذا القسم في هذه المساحة.";
+    }
+
     private void FocusHubItem(int index)
     {
-        if (_hubList.Items.Count == 0) return;
-        int safeIdx = Math.Clamp(index, 0, _hubList.Items.Count - 1);
-        _hubList.SelectedItems.Clear();
-        _hubList.Items[safeIdx].Selected = true;
-        _hubList.Items[safeIdx].Focused = true;
-        _hubList.EnsureVisible(safeIdx);
-        _hubList.Focus();
+        if (_subNavList.Items.Count == 0) return;
+        int safeIdx = Math.Clamp(index, 0, _subNavList.Items.Count - 1);
+        _subNavList.SelectedIndex = safeIdx;
+        _subNavList.Focus();
     }
 }

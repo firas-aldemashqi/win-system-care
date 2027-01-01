@@ -28,6 +28,7 @@ public sealed class MainForm : Form
     private readonly DiagnosticReportService _diagnosticService;
     private readonly SessionChangeTrackerService _sessionTrackerService;
     private readonly DellBiosService _dellBiosService;
+    private readonly DriverManagementService _driverManagementService;
 
     private readonly ListBox _navList;
     private readonly Panel _contentHost;
@@ -43,6 +44,7 @@ public sealed class MainForm : Form
     private readonly RamPanel _ramPanel;
     private readonly BloatwarePanel _bloatwarePanel;
     private readonly SystemHealthPanel _systemHealthPanel;
+    private readonly DriversPanel _driversPanel;
     private readonly DellBiosPanel? _dellBiosPanel;
     private readonly SettingsSchedulerPanel _settingsPanel;
     private readonly AboutPanel _aboutPanel;
@@ -76,6 +78,7 @@ public sealed class MainForm : Form
         DiagnosticReportService diagnosticService,
         SessionChangeTrackerService sessionTrackerService,
         DellBiosService dellBiosService,
+        DriverManagementService driverManagementService,
         bool startMinimized = false,
         string? startupSettingsWarningAr = null)
     {
@@ -96,6 +99,7 @@ public sealed class MainForm : Form
         _diagnosticService = diagnosticService;
         _sessionTrackerService = sessionTrackerService;
         _dellBiosService = dellBiosService;
+        _driverManagementService = driverManagementService;
         _startupSettingsWarningAr = startupSettingsWarningAr;
 
         var initialSpec = GlobalHotkeyHelper.FromSettings(_settings);
@@ -144,6 +148,10 @@ public sealed class MainForm : Form
             _settingsStore,
             _logger,
             SetStatusAndAnnounce);
+        _driversPanel = new DriversPanel(
+            _driverManagementService,
+            _logger,
+            SetStatusAndAnnounce);
 
         var dellDetection = _dellBiosService.DetectDellSystemFast();
         if (dellDetection.IsDell)
@@ -174,7 +182,8 @@ public sealed class MainForm : Form
             _storagePanel,
             _ramPanel,
             _bloatwarePanel,
-            _systemHealthPanel
+            _systemHealthPanel,
+            _driversPanel
         };
         var navNames = new List<string>
         {
@@ -182,7 +191,8 @@ public sealed class MainForm : Form
             "التخزين",
             "الرام",
             "البرامج والخدمات",
-            "النظام"
+            "النظام",
+            "التعريفات"
         };
 
         if (_dellBiosPanel != null)
