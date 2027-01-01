@@ -87,9 +87,13 @@ public static class NvdaHelper
         };
     }
 
-    public static ListView CreateAccessibleListView(string accessibleName, string accessibleDescription, bool checkBoxes = false)
+    public static ListView CreateAccessibleListView(
+        string accessibleName,
+        string accessibleDescription,
+        bool checkBoxes = false,
+        bool allowSelectAllShortcut = true)
     {
-        return new ListView
+        var lv = new ListView
         {
             View = View.Details,
             FullRowSelect = true,
@@ -103,5 +107,117 @@ public static class NvdaHelper
             AccessibleDescription = accessibleDescription,
             Dock = DockStyle.Fill
         };
+
+        lv.KeyDown += (_, e) =>
+        {
+            if (lv.Items.Count == 0)
+                return;
+
+            if (e.KeyCode == Keys.PageUp && e.Modifiers == Keys.None)
+            {
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                SelectListViewIndex(lv, 0);
+                return;
+            }
+
+            if (e.KeyCode == Keys.PageDown && e.Modifiers == Keys.None)
+            {
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                SelectListViewIndex(lv, lv.Items.Count - 1);
+                return;
+            }
+
+            if (!lv.CheckBoxes || !allowSelectAllShortcut)
+                return;
+
+            if (e.Control && !e.Shift && !e.Alt && e.KeyCode == Keys.A)
+            {
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                lv.BeginUpdate();
+                foreach (ListViewItem item in lv.Items)
+                    item.Checked = true;
+                lv.EndUpdate();
+                Announce(lv, $"تم تحديد الكل ({lv.Items.Count} عنصر).");
+            }
+            else if ((e.Control && e.Shift && !e.Alt && e.KeyCode == Keys.A) ||
+                     (e.Control && !e.Shift && !e.Alt && e.KeyCode == Keys.D))
+            {
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                lv.BeginUpdate();
+                foreach (ListViewItem item in lv.Items)
+                    item.Checked = false;
+                lv.EndUpdate();
+                Announce(lv, "تم إلغاء تحديد جميع العناصر.");
+            }
+        };
+
+        return lv;
+    }
+
+    /// <summary>
+    /// يضيف اختصارات Page Up (العنصر الأول) وPage Down (العنصر الأخير)،
+    /// ومع CheckedListBox يضيف أيضاً Ctrl+A (تحديد الكل) وCtrl+Shift+A / Ctrl+D (إلغاء تحديد الكل).
+    /// </summary>
+    public static void AttachListBoxShortcuts(ListBox listBox)
+    {
+        listBox.KeyDown += (_, e) =>
+        {
+            if (listBox.Items.Count == 0)
+                return;
+
+            if (e.KeyCode == Keys.PageUp && e.Modifiers == Keys.None)
+            {
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                listBox.SelectedIndex = 0;
+                return;
+            }
+
+            if (e.KeyCode == Keys.PageDown && e.Modifiers == Keys.None)
+            {
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                listBox.SelectedIndex = listBox.Items.Count - 1;
+                return;
+            }
+
+            if (listBox is not CheckedListBox clb)
+                return;
+
+            if (e.Control && !e.Shift && !e.Alt && e.KeyCode == Keys.A)
+            {
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                clb.BeginUpdate();
+                for (int i = 0; i < clb.Items.Count; i++)
+                    clb.SetItemChecked(i, true);
+                clb.EndUpdate();
+                Announce(clb, $"تم تحديد الكل ({clb.Items.Count} عنصر).");
+            }
+            else if ((e.Control && e.Shift && !e.Alt && e.KeyCode == Keys.A) ||
+                     (e.Control && !e.Shift && !e.Alt && e.KeyCode == Keys.D))
+            {
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                clb.BeginUpdate();
+                for (int i = 0; i < clb.Items.Count; i++)
+                    clb.SetItemChecked(i, false);
+                clb.EndUpdate();
+                Announce(clb, "تم إلغاء تحديد جميع العناصر.");
+            }
+        };
+    }
+
+    private static void SelectListViewIndex(ListView lv, int index)
+    {
+        int safe = Math.Clamp(index, 0, lv.Items.Count - 1);
+        lv.SelectedItems.Clear();
+        lv.Items[safe].Selected = true;
+        lv.Items[safe].Focused = true;
+        lv.EnsureVisible(safe);
     }
 }

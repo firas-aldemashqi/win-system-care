@@ -231,15 +231,16 @@ public sealed class MainForm : Form
             Font = new Font(NvdaHelper.DefaultUiFont, FontStyle.Bold)
         };
 
-        // أسماء الأقسام فقط بدون أي أرقام منطوقة في NVDA؛ والاختصارات Alt+1..8 مبرمجة داخلياً
+        // أسماء الأقسام فقط بدون أي أرقام منطوقة في NVDA؛ والاختصارات Alt+1..9 مبرمجة داخلياً
         _navList = new ListBox
         {
             Dock = DockStyle.Fill,
             IntegralHeight = false,
             ItemHeight = 36,
             AccessibleName = "الأقسام الرئيسية",
-            AccessibleDescription = "تصفح الأقسام بالأسهم، واضغط Enter أو مسافة لفتح القسم المحدد"
+            AccessibleDescription = "تصفح الأقسام بالأسهم أو PageUp/PageDown، واضغط Enter أو مسافة لفتح القسم المحدد"
         };
+        NvdaHelper.AttachListBoxShortcuts(_navList);
         _navList.Items.AddRange(navNames.Cast<object>().ToArray());
         _navList.KeyDown += (_, e) =>
         {
@@ -409,6 +410,12 @@ public sealed class MainForm : Form
                     return;
                 }
 
+                if (_driversPanel.IsBusy && !_driversPanel.ConfirmCloseIfBusy(this))
+                {
+                    e.Cancel = true;
+                    return;
+                }
+
                 UnregisterGlobalRamHotkey();
                 _silentRefreshTimer.Stop();
                 _autoRamMonitorTimer.Stop();
@@ -544,6 +551,7 @@ public sealed class MainForm : Form
         if (keyData == (Keys.Alt | Keys.D6)) { SwitchSection(5); return true; }
         if (keyData == (Keys.Alt | Keys.D7)) { SwitchSection(6); return true; }
         if (keyData == (Keys.Alt | Keys.D8)) { SwitchSection(7); return true; }
+        if (keyData == (Keys.Alt | Keys.D9)) { SwitchSection(8); return true; }
 
         if (keyData == (Keys.Alt | Keys.Right) || keyData == Keys.Escape)
         {
@@ -691,6 +699,10 @@ public sealed class MainForm : Form
         {
             await _systemHealthPanel.RefreshAllAsync();
             SetStatusAndAnnounce("تم تحديث فحص صحة الجهاز والطاقة ونقاط الاستعادة.", false);
+        }
+        else if (_activeSectionIndex == 5)
+        {
+            await _driversPanel.RefreshOnF5Async();
         }
         else if (_activeSectionIndex == _dellBiosSectionIndex && _dellBiosPanel != null)
         {

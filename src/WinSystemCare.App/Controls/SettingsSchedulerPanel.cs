@@ -201,6 +201,7 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
             AccessibleName = "قائمة الإعدادات العامة",
             AccessibleDescription = "استخدم الأسهم ومفتاح المسافة لتفعيل أو تعطيل كل إعداد ثم اضغط حفظ جميع الإعدادات"
         };
+        NvdaHelper.AttachListBoxShortcuts(optionsList);
         optionsList.Items.Add("إبقاء الأداة تعمل في الخلفية بجوار الساعة عند إغلاق النافذة", false);
         optionsList.Items.Add("تشغيل الأداة تلقائياً في الخلفية عند بدء تشغيل ويندوز", false);
         optionsList.Items.Add("إنشاء نقطة استعادة للنظام تلقائياً قبل حذف التطبيقات أو تعديل الخدمات (موصى به)", false);
@@ -845,6 +846,8 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
             _settings.GlobalRamHotkeyShift = imported.GlobalRamHotkeyShift;
             _settings.GlobalRamHotkeyKey = imported.GlobalRamHotkeyKey;
             _settings.CheckForUpdatesOnStartup = imported.CheckForUpdatesOnStartup;
+            _settings.RunScheduledTasksAsSystem = imported.RunScheduledTasksAsSystem;
+            _settings.CustomDellCctkPath = imported.CustomDellCctkPath;
 
             _settings.ExcludedStorageFolders.Clear();
             _settings.ExcludedStorageFolders.AddRange(imported.ExcludedStorageFolders);
@@ -858,6 +861,8 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
             _settings.DisabledStartupBackups.AddRange(imported.DisabledStartupBackups);
             _settings.RollbackJournal.Clear();
             _settings.RollbackJournal.AddRange(imported.RollbackJournal);
+
+            _settingsStore.Save(_settings);
 
             var hotkeyRes = _onGlobalHotkeyChanged?.Invoke();
             UpdateHotkeyStatusDisplay(hotkeyRes);

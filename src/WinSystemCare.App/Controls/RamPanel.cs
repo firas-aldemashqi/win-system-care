@@ -84,6 +84,7 @@ public sealed class RamPanel : UserControl
             AccessibleName = "قائمة خيارات تقليص الرام وإدارة الكاش",
             AccessibleDescription = "استخدم الأسهم ومفتاح المسافة لتحديد الخيارات. تقليص Working Set ينقل الصفحات مؤقتاً، وتفريغ الكاش قد يبطئ فتح الملفات مؤقتاً."
         };
+        NvdaHelper.AttachListBoxShortcuts(_cleanOptionsList);
         _cleanOptionsList.Items.Add("تقليص الذاكرة النشطة للبرامج (Working Set — ينقل الصفحات غير النشطة للانتظار/الترحيل مؤقتاً)", true);
         _cleanOptionsList.Items.Add("تفريغ قائمة الانتظار منخفضة الأولوية (يمسح صفحات التحميل المسبق فقط)", true);
         _cleanOptionsList.Items.Add("تفريغ كامل Standby List (يمسح كاش الملفات — قد يبطئ البرامج مؤقتاً حتى يُعاد التحميل)", false);

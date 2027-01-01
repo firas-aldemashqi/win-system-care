@@ -237,7 +237,8 @@ public sealed class StoragePanel : UserControl, INavigableSection
         var list = NvdaHelper.CreateAccessibleListView(
             "قائمة الملفات المكررة",
             "يتم تحديد النسخ المكررة الزائدة تلقائياً مع إبقاء النسخة الأصلية الأولى غير محددة للأمان",
-            checkBoxes: true);
+            checkBoxes: true,
+            allowSelectAllShortcut: false);
         list.Columns.Add("المجموعة", 80);
         list.Columns.Add("الحالة", 120);
         list.Columns.Add("الحجم", 110);

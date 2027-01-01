@@ -93,6 +93,7 @@ public sealed class SettingsHubPanel : UserControl, INavigableSection
             AccessibleName = $"الأقسام الفرعية في {sectionTitleAr}",
             AccessibleDescription = $"تصفح الأقسام الفرعية في {sectionTitleAr} بالأسهم، واضغط Enter أو مسافة لفتح الأداة في المساحة المجاورة"
         };
+        NvdaHelper.AttachListBoxShortcuts(_subNavList);
 
         _subNavList.SelectedIndexChanged += (_, _) =>
         {

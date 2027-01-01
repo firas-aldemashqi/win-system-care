@@ -54,7 +54,6 @@ public sealed class DriversPanel : UserControl, INavigableSection
     private bool _installedDriversLoaded;
 
     // عناصر صفحة الاستعادة
-    private TextBox _restoreSourceBox = null!;
     private TextBox _restoreInfoBox = null!;
     private ListView _restoreDriversList = null!;
     private ProgressBar _restoreProgressBar = null!;
@@ -74,6 +73,40 @@ public sealed class DriversPanel : UserControl, INavigableSection
     private bool _isBusy;
 
     public bool CanGoBack => _hub.CanGoBack;
+    public bool IsBusy => _isBusy;
+
+    /// <summary>
+    /// يحذّر المستخدم إذا حاول إغلاق البرنامج أثناء تثبيت أو استعادة أو نسخ التعريفات.
+    /// </summary>
+    public bool ConfirmCloseIfBusy(IWin32Window owner)
+    {
+        if (!_isBusy)
+            return true;
+
+        bool abortAndClose = SafetyConfirmDialog.Confirm(
+            owner,
+            "عملية تعريفات جارية حالياً",
+            "توجد عملية تعريفات جارية حالياً (بحث أو تثبيت أو نسخ احتياطي أو استعادة).\r\n" +
+            "إغلاق البرنامج الآن سيوقف العملية الجارية.\r\n\r\n" +
+            "اضغط «إلغاء (الآمن)» للبقاء حتى تكتمل العملية، أو «نعم، إيقاف العملية والإغلاق» للمتابعة.",
+            "نعم، إيقاف العملية والإغلاق");
+
+        if (abortAndClose)
+        {
+            _activeCts?.Cancel();
+            return true;
+        }
+
+        return false;
+    }
+
+    public Task RefreshOnF5Async()
+    {
+        if (_isBusy)
+            return Task.CompletedTask;
+
+        return LoadInstalledDriversAsync(forceReload: true);
+    }
 
     public DriversPanel(
         DriverManagementService driverService,
@@ -832,8 +865,6 @@ public sealed class DriversPanel : UserControl, INavigableSection
             115);
         topToolbar.Controls.AddRange([_restoreOpenArchiveBtn, _restoreOpenFolderBtn, _restoreSelectAllBtn, _restoreClearSelBtn]);
 
-        _restoreSourceBox = new TextBox { Visible = false };
-
         _restoreInfoBox = new TextBox
         {
             Multiline = true,
@@ -941,7 +972,6 @@ public sealed class DriversPanel : UserControl, INavigableSection
             _loadedRestorePath = path;
             _loadedRestoreIsArchive = isArchive;
             _loadedRestoreManifest = manifest;
-            _restoreSourceBox.Text = path;
 
             var protText = !isArchive
                 ? "مجلد عادي (غير مشفّر)"

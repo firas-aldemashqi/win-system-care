@@ -108,6 +108,7 @@ public sealed class TaskRuleDialog : Form
             IntegralHeight = false,
             AccessibleName = "قائمة مهام الصيانة داخل الجدول"
         };
+        NvdaHelper.AttachListBoxShortcuts(_actionsList);
         foreach (var (flag, label) in ActionItems)
         {
             _actionsList.Items.Add(label, ResultRule.Actions.HasFlag(flag));
@@ -166,6 +167,7 @@ public sealed class TaskRuleDialog : Form
             IntegralHeight = false,
             AccessibleName = "أيام الأسبوع للتكرار الأسبوعي"
         };
+        NvdaHelper.AttachListBoxShortcuts(_daysList);
         foreach (var day in OrderedWeekDays)
         {
             _daysList.Items.Add(ScheduledTaskRule.DayToArabic(day), ResultRule.WeeklyDays.Contains(day));
@@ -188,6 +190,7 @@ public sealed class TaskRuleDialog : Form
             IntegralHeight = false,
             AccessibleName = "شروط تنفيذ المهمة المجدولة"
         };
+        NvdaHelper.AttachListBoxShortcuts(_conditionsList);
         _conditionsList.Items.Add("عدم التشغيل أثناء العمل على البطارية (لأجهزة اللابتوب)", ResultRule.SkipOnBattery);
         _conditionsList.Items.Add("التشغيل فقط عندما يكون الجهاز في وضع الخمول", ResultRule.OnlyWhenIdle);
         _conditionsList.Items.Add("إظهار إشعار عند اكتمال المهمة", ResultRule.NotifyOnCompletion);
