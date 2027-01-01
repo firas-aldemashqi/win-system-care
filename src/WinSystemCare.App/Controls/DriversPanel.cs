@@ -115,6 +115,24 @@ public sealed class DriversPanel : UserControl, INavigableSection
     public void ResetToHub() => _hub.ResetToHub();
     public void FocusPrimaryControl() => _hub.FocusPrimaryControl();
 
+    /// <summary>
+    /// يفتح صفحة استعادة التعريفات مباشرة ويحمّل ملف .wscdrv الممرّر من مستكشف الملفات.
+    /// </summary>
+    public async Task OpenRestoreFromFileAsync(string archivePath)
+    {
+        if (string.IsNullOrWhiteSpace(archivePath) || !File.Exists(archivePath))
+            return;
+
+        await _hub.OpenPageAsync(2); // صفحة «استعادة التعريفات من نسخة احتياطية»
+        LoadRestoreSource(archivePath, isArchive: true);
+        if (_restoreDriversList.Items.Count > 0)
+        {
+            _restoreDriversList.Items[0].Selected = true;
+            _restoreDriversList.Items[0].Focused = true;
+            _restoreDriversList.Focus();
+        }
+    }
+
     // ==================== 1. صفحة تحديثات التعريفات (Windows Update) ====================
 
     private Control BuildWindowsUpdateDriversPage()

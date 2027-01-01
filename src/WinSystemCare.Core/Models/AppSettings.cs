@@ -4,6 +4,7 @@ public sealed class AppSettings
 {
     public bool MinimizeToTrayOnClose { get; set; } = true;
     public bool StartWithWindows { get; set; } = false;
+    public bool RunScheduledTasksAsSystem { get; set; } = false;
     public bool CreateRestorePointBeforeChanges { get; set; } = true;
     public bool DeletePersonalFilesToRecycleBin { get; set; } = true;
 

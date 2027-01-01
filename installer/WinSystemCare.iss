@@ -1,4 +1,4 @@
-﻿; ملف إعداد المثبّت الرسمي لأداة صيانة النظام (Inno Setup 6)
+; ملف إعداد المثبّت الرسمي لأداة صيانة النظام (Inno Setup 6)
 ; يدعم كلاً من المثبّت الرسمي الكامل (WinSystemCare-Setup) والمثبّت الرسمي الخفيف (WinSystemCare-Light-Setup)
 ; واجهة عربية أصلية (RTL) متوافقة بالكامل مع قارئ الشاشة NVDA
 
@@ -50,6 +50,7 @@ DisableProgramGroupPage=yes
 CloseApplications=yes
 CloseApplicationsFilter=WinSystemCare.exe
 RestartApplications=no
+ChangesAssociations=yes
 UninstallDisplayName=أداة صيانة النظام
 UninstallDisplayIcon={app}\WinSystemCare.exe
 VersionInfoVersion={#MyAppVersion}.0
@@ -70,6 +71,17 @@ Type: files; Name: "{app}\coreclr.dll"
 
 [Files]
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Registry]
+; ربط امتداد النسخة الاحتياطية المحمية للتعريفات (.wscdrv) بمستكشف الملفات وقائمة الزر الأيمن / زر التطبيقات
+Root: HKLM; Subkey: "Software\Classes\.wscdrv"; ValueType: string; ValueName: ""; ValueData: "WinSystemCare.DriverBackup"; Flags: uninsdeletevalue
+Root: HKLM; Subkey: "Software\Classes\.wscdrv\OpenWithProgids"; ValueType: string; ValueName: "WinSystemCare.DriverBackup"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKLM; Subkey: "Software\Classes\WinSystemCare.DriverBackup"; ValueType: string; ValueName: ""; ValueData: "نسخة احتياطية محمية لتعريفات أداة صيانة النظام"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "Software\Classes\WinSystemCare.DriverBackup\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\WinSystemCare.exe,0"
+Root: HKLM; Subkey: "Software\Classes\WinSystemCare.DriverBackup\shell"; ValueType: string; ValueName: ""; ValueData: "open"
+Root: HKLM; Subkey: "Software\Classes\WinSystemCare.DriverBackup\shell\open"; ValueType: string; ValueName: ""; ValueData: "استعادة التعريفات عبر أداة صيانة النظام"
+Root: HKLM; Subkey: "Software\Classes\WinSystemCare.DriverBackup\shell\open"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\WinSystemCare.exe,0"
+Root: HKLM; Subkey: "Software\Classes\WinSystemCare.DriverBackup\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\WinSystemCare.exe"" ""%1"""
 
 [Icons]
 Name: "{group}\أداة صيانة النظام"; Filename: "{app}\WinSystemCare.exe"

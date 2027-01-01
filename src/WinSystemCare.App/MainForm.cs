@@ -80,7 +80,8 @@ public sealed class MainForm : Form
         DellBiosService dellBiosService,
         DriverManagementService driverManagementService,
         bool startMinimized = false,
-        string? startupSettingsWarningAr = null)
+        string? startupSettingsWarningAr = null,
+        string? initialDriverBackupFile = null)
     {
         _settingsStore = settingsStore;
         _settings = settings;
@@ -337,13 +338,24 @@ public sealed class MainForm : Form
 
         Load += async (_, _) =>
         {
-            _navList.SelectedIndex = 0;
-            ShowSection(0, moveFocusToContent: false, announce: false);
-            _navList.Focus();
+            if (!string.IsNullOrWhiteSpace(initialDriverBackupFile) && File.Exists(initialDriverBackupFile))
+            {
+                const int driversSectionIdx = 5; // قسم «التعريفات»
+                _navList.SelectedIndex = driversSectionIdx;
+                ShowSection(driversSectionIdx, moveFocusToContent: true, announce: false);
+                await _driversPanel.OpenRestoreFromFileAsync(initialDriverBackupFile);
+            }
+            else
+            {
+                _navList.SelectedIndex = 0;
+                ShowSection(0, moveFocusToContent: false, announce: false);
+                _navList.Focus();
+            }
+
             await _storagePanel.RefreshDrivesAsync();
             _settingsPanel.RefreshHotkeyStatus();
 
-            if (startMinimized)
+            if (startMinimized && string.IsNullOrWhiteSpace(initialDriverBackupFile))
             {
                 WindowState = FormWindowState.Minimized;
                 Hide();

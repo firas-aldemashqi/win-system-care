@@ -209,6 +209,7 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
         optionsList.Items.Add("إعلان نتيجة التقليص التلقائي للرام صوتياً عبر NVDA (معطّل افتراضياً منعاً للمقاطعة)", false);
         optionsList.Items.Add("تفعيل الاختصار العالمي لتقليص الرام من أي مكان حتى أثناء التصغير", false);
         optionsList.Items.Add("البحث التلقائي عن التحديثات عند كل تشغيل للأداة", false);
+        optionsList.Items.Add("تشغيل مهام مجدول التنظيف التلقائي على مستوى النظام (SYSTEM — يعمل حتى قبل تسجيل الدخول)", false);
         optionsList.ItemCheck += (_, e) =>
         {
             if (_isLoadingGeneralSettings)
@@ -447,6 +448,7 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
             _generalOptionsList.SetItemChecked(5, _settings.AutoRamNotifyViaScreenReader);
             _generalOptionsList.SetItemChecked(6, _settings.GlobalRamHotkeyEnabled);
             _generalOptionsList.SetItemChecked(7, _settings.CheckForUpdatesOnStartup);
+            _generalOptionsList.SetItemChecked(8, _settings.RunScheduledTasksAsSystem);
 
             var spec = GlobalHotkeyHelper.FromSettings(_settings);
             _chkHotkeyCtrl.Checked = spec.Ctrl;
@@ -615,7 +617,7 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
         _settingsStore.Save(_settings);
 
         var exePath = Environment.ProcessPath ?? Application.ExecutablePath;
-        var sync = await _schedulerService.SyncRuleToWindowsAsync(dlg.ResultRule, exePath);
+        var sync = await _schedulerService.SyncRuleToWindowsAsync(dlg.ResultRule, exePath, _settings.RunScheduledTasksAsSystem, _settingsStore.DataDirectory);
         RefreshRulesList();
         _logger.Append("الإعدادات", $"إضافة مهمة مجدولة: {dlg.ResultRule.Name}", sync.Success, sync.MessageAr);
         RefreshLogList();
@@ -637,7 +639,7 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
 
         _settingsStore.Save(_settings);
         var exePath = Environment.ProcessPath ?? Application.ExecutablePath;
-        var sync = await _schedulerService.SyncRuleToWindowsAsync(rule, exePath);
+        var sync = await _schedulerService.SyncRuleToWindowsAsync(rule, exePath, _settings.RunScheduledTasksAsSystem, _settingsStore.DataDirectory);
         RefreshRulesList();
         _statusCallback(sync.MessageAr, !sync.Success);
     }
@@ -655,7 +657,7 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
         _settingsStore.Save(_settings);
 
         var exePath = Environment.ProcessPath ?? Application.ExecutablePath;
-        var sync = await _schedulerService.SyncRuleToWindowsAsync(rule, exePath);
+        var sync = await _schedulerService.SyncRuleToWindowsAsync(rule, exePath, _settings.RunScheduledTasksAsSystem, _settingsStore.DataDirectory);
         RefreshRulesList();
         _statusCallback(rule.IsEnabled ? $"تم تفعيل المهمة ({rule.Name})." : $"تم إيقاف المهمة ({rule.Name}).", !sync.Success);
     }
@@ -719,9 +721,12 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
 
         bool newStartWithWindows = _generalOptionsList.GetItemChecked(1);
         bool startupChanged = _settings.StartWithWindows != newStartWithWindows;
+        bool newRunAsSystem = _generalOptionsList.GetItemChecked(8);
+        bool schedulerScopeChanged = _settings.RunScheduledTasksAsSystem != newRunAsSystem;
 
         _settings.MinimizeToTrayOnClose = _generalOptionsList.GetItemChecked(0);
         _settings.StartWithWindows = newStartWithWindows;
+        _settings.RunScheduledTasksAsSystem = newRunAsSystem;
         _settings.CreateRestorePointBeforeChanges = _generalOptionsList.GetItemChecked(2);
         _settings.DeletePersonalFilesToRecycleBin = _generalOptionsList.GetItemChecked(3);
         _settings.AutoRamOptimizeEnabled = _generalOptionsList.GetItemChecked(4);
@@ -747,9 +752,17 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
         _logger.Append("الإعدادات", "حفظ الإعدادات العامة", !hotkeyFailed, logDetails);
         RefreshLogList();
 
+        var exePath = Environment.ProcessPath ?? Application.ExecutablePath;
+        if (schedulerScopeChanged && _settings.ScheduledRules.Count > 0)
+        {
+            foreach (var rule in _settings.ScheduledRules)
+            {
+                await _schedulerService.SyncRuleToWindowsAsync(rule, exePath, _settings.RunScheduledTasksAsSystem, _settingsStore.DataDirectory);
+            }
+        }
+
         if (startupChanged)
         {
-            var exePath = Environment.ProcessPath ?? Application.ExecutablePath;
             var res = await _schedulerService.ConfigureStartWithWindowsAsync(_settings.StartWithWindows, exePath);
             if (hotkeyFailed && !string.IsNullOrWhiteSpace(hotkeyRes?.ErrorMessageAr))
             {
@@ -766,7 +779,11 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
             return;
         }
 
-        _statusCallback("تم حفظ جميع الإعدادات بنجاح.", false);
+        _statusCallback(schedulerScopeChanged
+            ? (_settings.RunScheduledTasksAsSystem
+                ? "تم حفظ الإعدادات وتحديث مهام المجدول لتعمل على مستوى النظام (SYSTEM)."
+                : "تم حفظ الإعدادات وتحديث مهام المجدول لتعمل للمستخدم الحالي.")
+            : "تم حفظ جميع الإعدادات بنجاح.", false);
     }
 
     private void ExportSettings()

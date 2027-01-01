@@ -241,4 +241,30 @@ public class DriverManagementTests
         Assert.Equal("oem15.inf", entries[1].PublishedName);
         Assert.Equal("Net", entries[1].ClassName);
     }
+
+    [Fact]
+    public void SchedulerService_BuildRegisterTaskScript_SupportsSystemWideMode()
+    {
+        var rule = new ScheduledTaskRule
+        {
+            Id = "clean01",
+            Name = "تنظيف يومي",
+            Frequency = ScheduleFrequency.OnLogon,
+            IsEnabled = true
+        };
+
+        var userScript = SchedulerService.BuildRegisterTaskPowerShellScript(rule, @"C:\Program Files\WinSystemCare\WinSystemCare.exe", runAsSystem: false);
+        Assert.Contains("-UserId $env:USERNAME -LogonType Interactive -RunLevel Highest", userScript);
+        Assert.Contains("-AtLogOn", userScript);
+
+        var sysScript = SchedulerService.BuildRegisterTaskPowerShellScript(
+            rule,
+            @"C:\Program Files\WinSystemCare\WinSystemCare.exe",
+            runAsSystem: true,
+            dataDirectory: @"C:\Users\Firas\AppData\Local\WinSystemCare");
+        Assert.Contains("NT AUTHORITY\\SYSTEM", sysScript);
+        Assert.Contains("-LogonType ServiceAccount -RunLevel Highest", sysScript);
+        Assert.Contains("-AtStartup", sysScript);
+        Assert.Contains("--data-dir", sysScript);
+    }
 }

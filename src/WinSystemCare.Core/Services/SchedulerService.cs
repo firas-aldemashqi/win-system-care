@@ -24,16 +24,24 @@ public sealed class SchedulerService
 
     /// <summary>
     /// يبني سكربت PowerShell نظيف لتسجيل المهمة في Windows Task Scheduler بدقة كاملة.
+    /// يدعم التشغيل للمستخدم الحالي (Interactive) أو على مستوى النظام بالكامل (NT AUTHORITY\SYSTEM).
     /// </summary>
-    public static string BuildRegisterTaskPowerShellScript(ScheduledTaskRule rule, string executablePath)
+    public static string BuildRegisterTaskPowerShellScript(
+        ScheduledTaskRule rule,
+        string executablePath,
+        bool runAsSystem = false,
+        string? dataDirectory = null)
     {
         var taskName = rule.GetWindowsTaskName().Replace("'", "''");
         var safeExe = executablePath.Replace("'", "''");
-        var args = $"--run-task {rule.Id}";
+        var args = !string.IsNullOrWhiteSpace(dataDirectory)
+            ? $"--run-task {rule.Id} --data-dir \"{dataDirectory.Replace("\"", "")}\""
+            : $"--run-task {rule.Id}";
+        var safeArgs = args.Replace("'", "''");
         var timeStr = $"{Math.Clamp(rule.Hour, 0, 23):00}:{Math.Clamp(rule.Minute, 0, 59):00}";
 
         var sb = new StringBuilder();
-        sb.AppendLine($"$action = New-ScheduledTaskAction -Execute '{safeExe}' -Argument '{args}'");
+        sb.AppendLine($"$action = New-ScheduledTaskAction -Execute '{safeExe}' -Argument '{safeArgs}'");
 
         switch (rule.Frequency)
         {
@@ -48,8 +56,6 @@ public sealed class SchedulerService
                 break;
 
             case ScheduleFrequency.Monthly:
-                // PowerShell triggers monthly via CIM / XML or Daily with repetition; باستخدام schtasks أو XML موثوق
-                // هنا نستخدم مشغلاً يومياً بسيطاً عبر سكريبت CIM قياسي للموعد الشهري:
                 int dom = Math.Clamp(rule.DayOfMonth, 1, 28);
                 sb.AppendLine($"$startBoundary = (Get-Date -Day {dom} -Hour {Math.Clamp(rule.Hour, 0, 23)} -Minute {Math.Clamp(rule.Minute, 0, 59)} -Second 0).ToString('yyyy-MM-ddTHH:mm:ss')");
                 sb.AppendLine($"$trigger = New-ScheduledTaskTrigger -Once -At $startBoundary -RepetitionInterval (New-TimeSpan -Days 30) -RepetitionDuration (New-TimeSpan -Days 3650)");
@@ -61,7 +67,9 @@ public sealed class SchedulerService
                 break;
 
             case ScheduleFrequency.OnLogon:
-                sb.AppendLine("$trigger = New-ScheduledTaskTrigger -AtLogOn");
+                sb.AppendLine(runAsSystem
+                    ? "$trigger = New-ScheduledTaskTrigger -AtStartup"
+                    : "$trigger = New-ScheduledTaskTrigger -AtLogOn");
                 if (rule.LogonDelayMinutes > 0)
                 {
                     sb.AppendLine($"$trigger.Delay = 'PT{Math.Clamp(rule.LogonDelayMinutes, 1, 60)}M'");
@@ -81,7 +89,9 @@ public sealed class SchedulerService
         }
 
         sb.AppendLine($"$settings = New-ScheduledTaskSettingsSet {string.Join(" ", settingsFlags)}");
-        sb.AppendLine("$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest");
+        sb.AppendLine(runAsSystem
+            ? "$principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\\SYSTEM' -LogonType ServiceAccount -RunLevel Highest"
+            : "$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest");
         sb.AppendLine($"Register-ScheduledTask -TaskName '{taskName}' -TaskPath '\\WinSystemCare\\' -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null");
 
         if (!rule.IsEnabled)
@@ -95,6 +105,8 @@ public sealed class SchedulerService
     public async Task<OperationOutcome> SyncRuleToWindowsAsync(
         ScheduledTaskRule rule,
         string executablePath,
+        bool runAsSystem = false,
+        string? dataDirectory = null,
         CancellationToken cancellationToken = default)
     {
         if (!OperatingSystem.IsWindows())
@@ -106,10 +118,17 @@ public sealed class SchedulerService
             };
         }
 
-        var script = BuildRegisterTaskPowerShellScript(rule, executablePath);
+        var effectiveDataDir = string.IsNullOrWhiteSpace(dataDirectory) ? _settingsStore.DataDirectory : dataDirectory;
+        var script = BuildRegisterTaskPowerShellScript(rule, executablePath, runAsSystem, runAsSystem ? effectiveDataDir : null);
         var res = await ProcessRunner.RunPowerShellAsync(script, cancellationToken, timeoutMs: 30_000);
         return res.Success
-            ? new OperationOutcome { Success = true, MessageAr = $"تم حفظ وجدولة المهمة ({rule.Name}) في ويندوز بنجاح." }
+            ? new OperationOutcome
+            {
+                Success = true,
+                MessageAr = runAsSystem
+                    ? $"تم حفظ وجدولة المهمة ({rule.Name}) على مستوى النظام (SYSTEM) بنجاح."
+                    : $"تم حفظ وجدولة المهمة ({rule.Name}) في ويندوز بنجاح."
+            }
             : new OperationOutcome { Success = false, MessageAr = $"تعذر جدولة المهمة ({rule.Name}) في ويندوز.", TechnicalDetails = res.StandardError };
     }
 

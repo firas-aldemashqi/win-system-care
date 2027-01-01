@@ -16,12 +16,24 @@ internal static class Program
 
         bool isSelfTestUi = args.Any(a => a.Equals("--self-test-ui", StringComparison.OrdinalIgnoreCase));
 
+        string? customDataDir = null;
+        int dataDirIdx = Array.FindIndex(args, a => a.Equals("--data-dir", StringComparison.OrdinalIgnoreCase));
+        if (dataDirIdx >= 0 && dataDirIdx + 1 < args.Length && !string.IsNullOrWhiteSpace(args[dataDirIdx + 1]))
+        {
+            customDataDir = args[dataDirIdx + 1].Trim().Trim('"');
+        }
+
+        string? initialDriverBackupFile = args.FirstOrDefault(a =>
+            !a.StartsWith('-') &&
+            a.EndsWith(DriverBackupCrypto.FileExtension, StringComparison.OrdinalIgnoreCase) &&
+            File.Exists(a));
+
         try
         {
-            var settingsStore = new SettingsStore();
+            var settingsStore = new SettingsStore(customDataDir);
             var settingsLoadResult = settingsStore.LoadWithDiagnostics();
             var settings = settingsLoadResult.Settings;
-            var logger = new ExecutionLogger();
+            var logger = new ExecutionLogger(settingsStore.DataDirectory);
             if (settingsLoadResult.HasError && !string.IsNullOrWhiteSpace(settingsLoadResult.WarningMessageAr))
             {
                 logger.Append("الإعدادات", "تحميل ملف الإعدادات", false, settingsLoadResult.WarningMessageAr);
@@ -65,7 +77,8 @@ internal static class Program
                 return outcome.Success ? 0 : 1;
             }
 
-            bool startMinimized = args.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
+            bool startMinimized = args.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase)) &&
+                                  string.IsNullOrWhiteSpace(initialDriverBackupFile);
 
             ApplicationConfiguration.Initialize();
 
@@ -101,7 +114,8 @@ internal static class Program
                 dellBiosService,
                 driverManagementService,
                 startMinimized,
-                settingsLoadResult.HasError ? settingsLoadResult.WarningMessageAr : null);
+                settingsLoadResult.HasError ? settingsLoadResult.WarningMessageAr : null,
+                initialDriverBackupFile);
 
             if (isSelfTestUi)
             {
