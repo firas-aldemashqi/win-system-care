@@ -216,4 +216,29 @@ public class DriverManagementTests
         Assert.True(list[1].IsOptional);
         Assert.True(list[1].IsSensitiveAudioOrDisplay);
     }
+
+    [Fact]
+    public void BuildInstalledDriverEntries_DeduplicatesByPublishedNameAndSortsByClass()
+    {
+        const string sample = "Published Name:     oem12.inf\r\n" +
+                              "Original Name:      rtkvhd64.inf\r\n" +
+                              "Provider Name:      Realtek\r\n" +
+                              "Class Name:         MEDIA\r\n" +
+                              "Driver Version:     06/18/2024 6.0.9694.1\r\n\r\n" +
+                              "Published Name:     oem15.inf\r\n" +
+                              "Original Name:      netwtw08.inf\r\n" +
+                              "Provider Name:      Intel\r\n" +
+                              "Class Name:         Net\r\n" +
+                              "Driver Version:     09/01/2024 23.80.0.7\r\n";
+
+        var map = DriverManagementService.ParsePnpUtilEnumDrivers(sample);
+        var entries = DriverManagementService.BuildInstalledDriverEntries(map);
+
+        Assert.Equal(2, entries.Count);
+        Assert.Equal("oem12.inf", entries[0].PublishedName);
+        Assert.Equal("rtkvhd64.inf", entries[0].InfFileName);
+        Assert.Equal("MEDIA", entries[0].ClassName);
+        Assert.Equal("oem15.inf", entries[1].PublishedName);
+        Assert.Equal("Net", entries[1].ClassName);
+    }
 }

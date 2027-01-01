@@ -250,12 +250,75 @@ public sealed class DriverManagementService
         }
     }
 
-    // ==================== 2. نسخ تعريفات الجهاز احتياطياً إلى ملف .wscdrv محمي ====================
+    // ==================== 2. عرض التعريفات المثبّتة ونسخها احتياطياً إلى ملف .wscdrv محمي ====================
+
+    public async Task<(bool Success, List<DriverBackupEntry> Drivers, string MessageAr)> ListInstalledThirdPartyDriversAsync(
+        CancellationToken cancellationToken = default)
+    {
+        if (!OperatingSystem.IsWindows())
+            return (false, [], "قراءة قائمة تعريفات الجهاز متاحة على نظام ويندوز فقط.");
+
+        try
+        {
+            var enumRes = await ProcessRunner.RunWithArgumentListAsync(
+                "pnputil.exe", ["/enum-drivers"], cancellationToken, timeoutMs: 60_000);
+
+            if (!enumRes.Success && string.IsNullOrWhiteSpace(enumRes.StandardOutput))
+            {
+                return (false, [], $"تعذرت قراءة قائمة التعريفات من pnputil (رمز الخروج: {enumRes.ExitCode}).");
+            }
+
+            var metaMap = ParsePnpUtilEnumDrivers(enumRes.StandardOutput);
+            var list = BuildInstalledDriverEntries(metaMap);
+            return (true, list, $"تم تحميل {list.Count} تعريف مثبّت على جهازك. حدّد التعريفات التي تريد نسخها احتياطياً.");
+        }
+        catch (Exception ex)
+        {
+            return (false, [], $"حدث خطأ أثناء قراءة قائمة التعريفات: {ex.Message}");
+        }
+    }
+
+    public static List<DriverBackupEntry> BuildInstalledDriverEntries(IReadOnlyDictionary<string, PnpDriverMeta> metaMap)
+    {
+        var seenPublished = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var entries = new List<DriverBackupEntry>();
+
+        foreach (var meta in metaMap.Values)
+        {
+            if (string.IsNullOrWhiteSpace(meta.PublishedName) || !seenPublished.Add(meta.PublishedName))
+                continue;
+
+            var infFile = string.IsNullOrWhiteSpace(meta.OriginalName)
+                ? meta.PublishedName
+                : Path.GetFileName(meta.OriginalName);
+
+            var displayName = !string.IsNullOrWhiteSpace(meta.Provider) && !string.IsNullOrWhiteSpace(meta.ClassName)
+                ? $"{meta.Provider} — {meta.ClassName} ({infFile})"
+                : (!string.IsNullOrWhiteSpace(meta.Provider) ? $"{meta.Provider} ({infFile})" : infFile);
+
+            entries.Add(new DriverBackupEntry
+            {
+                PublishedName = meta.PublishedName,
+                InfFileName = infFile,
+                DisplayName = displayName,
+                Provider = meta.Provider,
+                ClassName = meta.ClassName,
+                Version = meta.Version,
+                Date = meta.Date
+            });
+        }
+
+        return entries
+            .OrderBy(e => e.ClassName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(e => e.DisplayName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
 
     public async Task<DriverBackupResult> BackupDriversToProtectedFileAsync(
         string destinationFilePath,
         DriverBackupProtectionMode protectionMode,
         string? customPassword,
+        IReadOnlyList<string>? selectedPublishedNames = null,
         IProgress<DriverOperationProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
@@ -267,14 +330,39 @@ public sealed class DriverManagementService
 
         try
         {
-            progress?.Report(new DriverOperationProgress { Percent = 10, StageAr = "جاري قراءة فهرس التعريفات المثبّتة على الجهاز..." });
+            progress?.Report(new DriverOperationProgress { Percent = 8, StageAr = "جاري قراءة فهرس التعريفات المثبّتة على الجهاز..." });
             var enumRes = await ProcessRunner.RunWithArgumentListAsync(
                 "pnputil.exe", ["/enum-drivers"], cancellationToken, timeoutMs: 60_000);
             var driverMetaMap = ParsePnpUtilEnumDrivers(enumRes.StandardOutput);
 
-            progress?.Report(new DriverOperationProgress { Percent = 25, StageAr = "جاري تصدير جميع تعريفات الجهاز عبر pnputil (قد يستغرق دقيقة)..." });
-            var exportRes = await ProcessRunner.RunWithArgumentListAsync(
-                "pnputil.exe", ["/export-driver", "*", tempExportDir], cancellationToken, timeoutMs: 300_000);
+            var cleanSelected = selectedPublishedNames?
+                .Where(n => !string.IsNullOrWhiteSpace(n))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (cleanSelected != null && cleanSelected.Count > 0)
+            {
+                for (int i = 0; i < cleanSelected.Count; i++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var pubName = cleanSelected[i];
+                    int pct = 12 + (int)((i + 1) * 53.0 / cleanSelected.Count);
+                    progress?.Report(new DriverOperationProgress
+                    {
+                        Percent = Math.Min(pct, 65),
+                        StageAr = $"جاري تصدير التعريف ({i + 1} من {cleanSelected.Count}): {pubName}..."
+                    });
+
+                    await ProcessRunner.RunWithArgumentListAsync(
+                        "pnputil.exe", ["/export-driver", pubName, tempExportDir], cancellationToken, timeoutMs: 60_000);
+                }
+            }
+            else
+            {
+                progress?.Report(new DriverOperationProgress { Percent = 25, StageAr = "جاري تصدير جميع تعريفات الجهاز عبر pnputil (قد يستغرق دقيقة)..." });
+                await ProcessRunner.RunWithArgumentListAsync(
+                    "pnputil.exe", ["/export-driver", "*", tempExportDir], cancellationToken, timeoutMs: 300_000);
+            }
 
             var exportedDirs = Directory.GetDirectories(tempExportDir);
             if (exportedDirs.Length == 0)
@@ -282,11 +370,11 @@ public sealed class DriverManagementService
                 return new DriverBackupResult
                 {
                     Success = false,
-                    MessageAr = $"لم يتم تصدير أي تعريفات من الجهاز (رمز الخروج: {exportRes.ExitCode}). تأكد من تشغيل الأداة بصلاحيات المسؤول."
+                    MessageAr = "لم يتم تصدير أي تعريفات من الجهاز. تأكد من تحديد تعريفات صالحة ومن تشغيل الأداة بصلاحيات المسؤول."
                 };
             }
 
-            progress?.Report(new DriverOperationProgress { Percent = 65, StageAr = $"تم تصدير {exportedDirs.Length} حزمة تعريف؛ جاري بناء الفهرس..." });
+            progress?.Report(new DriverOperationProgress { Percent = 68, StageAr = $"تم تصدير {exportedDirs.Length} حزمة تعريف؛ جاري بناء الفهرس..." });
             var manifest = BuildManifestFromExportDirectory(tempExportDir, driverMetaMap, protectionMode);
             manifest.DeviceModel = await ReadDeviceModelSafeAsync(cancellationToken);
             manifest.OsVersion = Environment.OSVersion.VersionString;
@@ -296,7 +384,7 @@ public sealed class DriverManagementService
                 : "بكلمة المرور المخصصة";
             progress?.Report(new DriverOperationProgress
             {
-                Percent = 80,
+                Percent = 82,
                 StageAr = $"جاري ضغط وتشفير {manifest.DriverCount} تعريف {protectDesc} في ملف واحد (.wscdrv)..."
             });
 

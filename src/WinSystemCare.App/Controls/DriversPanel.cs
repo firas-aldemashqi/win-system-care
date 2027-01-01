@@ -9,11 +9,14 @@ namespace WinSystemCare.App.Controls;
 /// <summary>
 /// قسم إدارة التعريفات الشامل:
 /// 1. البحث عن تحديثات التعريفات فقط (الأساسية والاختيارية) عبر Windows Update وتثبيتها بالخلفية داخل الأداة.
-/// 2. نسخ تعريفات الجهاز احتياطياً في ملف واحد مضغوط ومحمي (.wscdrv) بالتشفير الآلي أو بكلمة مرور مخصصة.
+/// 2. اختيار التعريفات المثبّتة على الجهاز ونسخها احتياطياً في ملف واحد مضغوط ومشفّر (.wscdrv) بالتشفير الآلي أو بكلمة مرور مخصصة.
 /// 3. استعادة التعريفات (الكل أو المحدد فقط) من ملف .wscdrv أو مجلد عادي مع نقطة استعادة وتحذيرات الصوت والشاشة.
 /// </summary>
 public sealed class DriversPanel : UserControl, INavigableSection
 {
+    private const string WuSearchIdleText = "البحث عن تحديثات التعريفات";
+    private const string WuSearchBusyText = "يتم الآن البحث عن تحديثات. يرجى الانتظار";
+
     private readonly DriverManagementService _driverService;
     private readonly ExecutionLogger _logger;
     private readonly Action<string, bool> _statusCallback;
@@ -30,8 +33,13 @@ public sealed class DriversPanel : UserControl, INavigableSection
     private Button _wuClearSelBtn = null!;
     private Button _wuCancelBtn = null!;
     private List<WindowsUpdateDriverItem> _lastWuDrivers = [];
+    private bool _isSearchingWu;
 
-    // عناصر صفحة النسخ الاحتياطي (.wscdrv)
+    // عناصر صفحة النسخ الاحتياطي (.wscdrv) مع قائمة اختيار التعريفات
+    private ListView _backupDriversList = null!;
+    private Button _backupLoadListBtn = null!;
+    private Button _backupSelectAllBtn = null!;
+    private Button _backupClearSelBtn = null!;
     private TextBox _backupPathBox = null!;
     private RadioButton _autoEncryptRadio = null!;
     private RadioButton _customPwdRadio = null!;
@@ -42,6 +50,8 @@ public sealed class DriversPanel : UserControl, INavigableSection
     private Label _backupStatusLabel = null!;
     private Button _startBackupBtn = null!;
     private Button _cancelBackupBtn = null!;
+    private List<DriverBackupEntry> _installedDrivers = [];
+    private bool _installedDriversLoaded;
 
     // عناصر صفحة الاستعادة
     private TextBox _restoreSourceBox = null!;
@@ -80,7 +90,7 @@ public sealed class DriversPanel : UserControl, INavigableSection
 
         _hub = new SettingsHubPanel(
             "التعريفات",
-            "تحديث تعريفات الجهاز فقط عبر Windows Update في الخلفية، أو نسخ تعريفاتك احتياطياً في ملف واحد محمي (.wscdrv) واستعادتها بأمان.");
+            "تحديث تعريفات الجهاز فقط عبر Windows Update في الخلفية، أو اختيار التعريفات ونسخها احتياطياً في ملف واحد محمي (.wscdrv) واستعادتها بأمان.");
 
         _hub.AddSubPage(
             "تحديثات التعريفات (Windows Update)",
@@ -89,8 +99,9 @@ public sealed class DriversPanel : UserControl, INavigableSection
 
         _hub.AddSubPage(
             "نسخ احتياطي لتعريفات الجهاز",
-            "تصدير جميع تعريفات الجهاز المثبّتة وحفظها في ملف واحد مضغوط ومشفّر (.wscdrv) محمي من مضادات الفيروسات (بالتشفير الآلي أو بكلمة مرور مخصصة).",
-            BuildBackupPage());
+            "اختيار التعريفات المثبّتة التي تريد تصديرها وحفظها في ملف واحد مضغوط ومشفّر (.wscdrv) محمي من مضادات الفيروسات (بالتشفير الآلي أو بكلمة مرور مخصصة).",
+            BuildBackupPage(),
+            onOpenedAsync: EnsureInstalledDriversLoadedAsync);
 
         _hub.AddSubPage(
             "استعادة التعريفات من نسخة احتياطية",
@@ -110,20 +121,45 @@ public sealed class DriversPanel : UserControl, INavigableSection
     {
         var panel = new Panel { Dock = DockStyle.Fill };
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5 };
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // شريط البحث والتحديد أعلى القائمة
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); // القائمة
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26)); // الحالة
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24)); // شريط التقدم
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // أزرار التثبيت والإلغاء
 
-        var infoLbl = new Label
+        // شريط علوي أعلى القائمة: البحث + تحديد الكل + إلغاء التحديد
+        var topToolbar = new FlowLayoutPanel
         {
-            Text = "تبحث هذه الصفحة عن تحديثات التعريفات فقط عبر Windows Update (تشمل التعريفات الاختيارية ولا تمس تحديثات نظام ويندوز). حدّد التعريفات التي تريدها ثم اضغط «تنزيل وتثبيت المحدد».",
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.RightToLeft,
             AutoSize = true,
-            MaximumSize = new Size(780, 0),
-            Padding = new Padding(0, 0, 0, 6),
-            AccessibleName = "شرح تحديثات التعريفات عبر Windows Update"
+            Padding = new Padding(0, 0, 0, 6)
         };
+
+        _wuSearchBtn = NvdaHelper.CreateAccessibleButton(
+            WuSearchIdleText,
+            "البحث عبر Windows Update عن تحديثات التعريفات فقط (الأساسية والاختيارية دون تحديثات النظام)",
+            async (_, _) =>
+            {
+                if (_isBusy || _isSearchingWu)
+                    return; // أثناء البحث لا ينفذ الضغط أي شيء
+                await SearchWindowsUpdateDriversAsync();
+            },
+            270);
+
+        _wuSelectAllBtn = NvdaHelper.CreateAccessibleButton(
+            "تحديد الكل",
+            "تحديد جميع التعريفات الظاهرة في القائمة",
+            (_, _) => SetAllChecks(_wuList, true),
+            110);
+
+        _wuClearSelBtn = NvdaHelper.CreateAccessibleButton(
+            "إلغاء التحديد",
+            "إلغاء تحديد جميع التعريفات في القائمة",
+            (_, _) => SetAllChecks(_wuList, false),
+            115);
+
+        topToolbar.Controls.AddRange([_wuSearchBtn, _wuSelectAllBtn, _wuClearSelBtn]);
 
         _wuList = NvdaHelper.CreateAccessibleListView(
             "قائمة تحديثات التعريفات المتوفرة من Windows Update",
@@ -138,7 +174,7 @@ public sealed class DriversPanel : UserControl, INavigableSection
 
         _wuStatusLabel = new Label
         {
-            Text = "اضغط «البحث عن تحديثات التعريفات» لفحص التعريفات المتوفرة لجهازك.",
+            Text = "اضغط «البحث عن تحديثات التعريفات» بالأعلى لفحص التعريفات المتوفرة لجهازك (التعريفات فقط دون تحديثات النظام).",
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleRight,
             AccessibleName = "حالة فحص وتثبيت التعريفات"
@@ -153,7 +189,7 @@ public sealed class DriversPanel : UserControl, INavigableSection
             AccessibleName = "شريط تقدم فحص أو تثبيت التعريفات"
         };
 
-        var btnRow = new FlowLayoutPanel
+        var bottomRow = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
             FlowDirection = FlowDirection.RightToLeft,
@@ -161,45 +197,27 @@ public sealed class DriversPanel : UserControl, INavigableSection
             Padding = new Padding(0, 8, 0, 0)
         };
 
-        _wuSearchBtn = NvdaHelper.CreateAccessibleButton(
-            "البحث عن تحديثات التعريفات",
-            "البحث عبر Windows Update عن تحديثات التعريفات فقط (الأساسية والاختيارية)",
-            async (_, _) => await SearchWindowsUpdateDriversAsync(),
-            215);
-
         _wuInstallBtn = NvdaHelper.CreateAccessibleButton(
             "تنزيل وتثبيت المحدد",
             "تنزيل وتثبيت التعريفات المحددة فقط بالخلفية دون مغادرة الأداة",
             async (_, _) => await InstallSelectedWindowsUpdateDriversAsync(),
-            175);
+            185);
         _wuInstallBtn.Enabled = false;
-
-        _wuSelectAllBtn = NvdaHelper.CreateAccessibleButton(
-            "تحديد الكل",
-            "تحديد جميع التعريفات الظاهرة في القائمة",
-            (_, _) => SetAllChecks(_wuList, true),
-            105);
-
-        _wuClearSelBtn = NvdaHelper.CreateAccessibleButton(
-            "إلغاء التحديد",
-            "إلغاء تحديد جميع التعريفات في القائمة",
-            (_, _) => SetAllChecks(_wuList, false),
-            115);
 
         _wuCancelBtn = NvdaHelper.CreateAccessibleButton(
             "إلغاء العملية",
             "إيقاف عملية البحث أو التثبيت الجارية",
             (_, _) => _activeCts?.Cancel(),
-            120);
+            125);
         _wuCancelBtn.Enabled = false;
 
-        btnRow.Controls.AddRange([_wuSearchBtn, _wuInstallBtn, _wuSelectAllBtn, _wuClearSelBtn, _wuCancelBtn]);
+        bottomRow.Controls.AddRange([_wuInstallBtn, _wuCancelBtn]);
 
-        layout.Controls.Add(infoLbl, 0, 0);
+        layout.Controls.Add(topToolbar, 0, 0);
         layout.Controls.Add(_wuList, 0, 1);
         layout.Controls.Add(_wuStatusLabel, 0, 2);
         layout.Controls.Add(_wuProgressBar, 0, 3);
-        layout.Controls.Add(btnRow, 0, 4);
+        layout.Controls.Add(bottomRow, 0, 4);
 
         panel.Controls.Add(layout);
         return panel;
@@ -207,10 +225,13 @@ public sealed class DriversPanel : UserControl, INavigableSection
 
     private async Task SearchWindowsUpdateDriversAsync()
     {
-        if (_isBusy) return;
-        SetBusy(true, cancelButton: _wuCancelBtn);
+        if (_isBusy || _isSearchingWu) return;
+        _isSearchingWu = true;
+        _wuSearchBtn.Text = WuSearchBusyText;
+        _wuSearchBtn.AccessibleName = WuSearchBusyText;
+        SetBusy(true, cancelButton: _wuCancelBtn, keepWuSearchFocusable: true);
         _wuProgressBar.Style = ProgressBarStyle.Marquee;
-        _wuStatusLabel.Text = "جاري البحث عن تحديثات التعريفات فقط عبر Windows Update (15–45 ثانية)...";
+        _wuStatusLabel.Text = "يتم الآن البحث عن تحديثات التعريفات فقط عبر Windows Update (15–45 ثانية). يرجى الانتظار...";
         _statusCallback(_wuStatusLabel.Text, false);
 
         try
@@ -234,6 +255,9 @@ public sealed class DriversPanel : UserControl, INavigableSection
         }
         finally
         {
+            _isSearchingWu = false;
+            _wuSearchBtn.Text = WuSearchIdleText;
+            _wuSearchBtn.AccessibleName = WuSearchIdleText;
             _wuProgressBar.Style = ProgressBarStyle.Blocks;
             SetBusy(false, cancelButton: _wuCancelBtn);
             _wuInstallBtn.Enabled = _lastWuDrivers.Count > 0;
@@ -333,14 +357,11 @@ public sealed class DriversPanel : UserControl, INavigableSection
             _logger.Append("التعريفات", "تثبيت تعريفات Windows Update", res.Success, res.MessageAr);
             _statusCallback(res.MessageAr, !res.Success);
 
-            if (res.InstalledCount > 0)
+            if (res.InstalledCount > 0 && res.FailedCount == 0)
             {
                 var installedIdSet = new HashSet<string>(ids, StringComparer.OrdinalIgnoreCase);
-                if (res.FailedCount == 0)
-                {
-                    _lastWuDrivers.RemoveAll(d => installedIdSet.Contains(d.UpdateId));
-                    PopulateWuList();
-                }
+                _lastWuDrivers.RemoveAll(d => installedIdSet.Contains(d.UpdateId));
+                PopulateWuList();
             }
 
             var report = new StringBuilder(res.MessageAr);
@@ -366,34 +387,63 @@ public sealed class DriversPanel : UserControl, INavigableSection
         }
     }
 
-    // ==================== 2. صفحة نسخ التعريفات احتياطياً (.wscdrv) ====================
+    // ==================== 2. صفحة نسخ التعريفات احتياطياً (.wscdrv) مع اختيار التعريفات ====================
 
     private Control BuildBackupPage()
     {
         var panel = new Panel { Dock = DockStyle.Fill };
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6 };
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 78));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7 };
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // شريط تحميل القائمة والتحديد أعلى القائمة
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); // قائمة تعريفات الجهاز للاختيار
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 66)); // مسار الحفظ
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 178)); // خيارات التشفير
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24)); // الحالة
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 22)); // شريط التقدم
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // أزرار بدء النسخ والإلغاء
 
-        var introLbl = new Label
+        // شريط علوي أعلى قائمة التعريفات المثبّتة
+        var topToolbar = new FlowLayoutPanel
         {
-            Text = "تصدّر هذه الأداة جميع تعريفات جهازك المثبّتة وتجمعها في ملف واحد مضغوط ومشفّر بامتداد (.wscdrv) حتى لا تتفرق التعريفات ولا تتعرض لأذى من Windows Defender أو مضادات الفيروسات.",
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.RightToLeft,
             AutoSize = true,
-            MaximumSize = new Size(780, 0),
-            Padding = new Padding(0, 0, 0, 6),
-            AccessibleName = "شرح النسخ الاحتياطي المحمي للتعريفات"
+            Padding = new Padding(0, 0, 0, 6)
         };
+        _backupLoadListBtn = NvdaHelper.CreateAccessibleButton(
+            "تحديث قائمة التعريفات المثبّتة",
+            "قراءة جميع تعريفات الطرف الثالث المثبّتة على جهازك لتحديد ما تريد نسخه احتياطياً",
+            async (_, _) => await LoadInstalledDriversAsync(forceReload: true),
+            215);
+        _backupSelectAllBtn = NvdaHelper.CreateAccessibleButton(
+            "تحديد الكل",
+            "تحديد جميع تعريفات الجهاز للنسخ الاحتياطي",
+            (_, _) => SetAllChecks(_backupDriversList, true),
+            105);
+        _backupClearSelBtn = NvdaHelper.CreateAccessibleButton(
+            "إلغاء التحديد",
+            "إلغاء تحديد جميع التعريفات لاختيار تعريفات محددة فقط",
+            (_, _) => SetAllChecks(_backupDriversList, false),
+            115);
+        topToolbar.Controls.AddRange([_backupLoadListBtn, _backupSelectAllBtn, _backupClearSelBtn]);
+
+        // قائمة التعريفات المثبّتة القابلة للاختيار
+        _backupDriversList = NvdaHelper.CreateAccessibleListView(
+            "قائمة تعريفات الجهاز المثبّتة للنسخ الاحتياطي",
+            "استخدم مسافة لتحديد أو إلغاء تحديد التعريفات التي تريد تصديرها في ملف النسخة الاحتياطية (.wscdrv)");
+        _backupDriversList.CheckBoxes = true;
+        _backupDriversList.Columns.Add("التعريف", 300);
+        _backupDriversList.Columns.Add("الفئة", 115);
+        _backupDriversList.Columns.Add("الشركة المصنّعة", 145);
+        _backupDriversList.Columns.Add("الإصدار", 105);
+        _backupDriversList.Columns.Add("التاريخ", 90);
+        _backupDriversList.Columns.Add("الاسم المنشور", 90);
 
         // 1. اختيار مسار حفظ ملف النسخة الاحتياطية (.wscdrv)
         var pathGroup = new GroupBox
         {
-            Text = "مكان حفظ ملف النسخة الاحتياطية (.wscdrv)",
+            Text = "مكان حفظ ملف النسخة الاحتياطية المحمية (.wscdrv)",
             Dock = DockStyle.Fill,
-            Padding = new Padding(8, 4, 8, 4),
+            Padding = new Padding(8, 2, 8, 2),
             AccessibleName = "مكان حفظ ملف النسخة الاحتياطية"
         };
         var pathRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, RightToLeft = RightToLeft.Yes };
@@ -423,17 +473,16 @@ public sealed class DriversPanel : UserControl, INavigableSection
         // 2. خيارات التشفير والحماية (بالتسميات المتفق عليها تماماً)
         var protectGroup = new GroupBox
         {
-            Text = "حماية وتشفير ملف النسخة الاحتياطية",
+            Text = "حماية وتشفير ملف النسخة الاحتياطية (يحميه من مضادات الفيروسات)",
             Dock = DockStyle.Fill,
-            Padding = new Padding(10, 8, 10, 8),
+            Padding = new Padding(8, 4, 8, 4),
             AccessibleName = "خيارات تشفير وحماية النسخة الاحتياطية"
         };
-        var protLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6 };
+        var protLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5 };
         protLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         protLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         protLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        protLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
-        protLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+        protLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
         protLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         _autoEncryptRadio = new RadioButton
@@ -446,10 +495,10 @@ public sealed class DriversPanel : UserControl, INavigableSection
         };
         var autoDescLbl = new Label
         {
-            Text = "تقوم الأداة بتشفير النسخة الاحتياطية لك تلقائياً، بحيث تتعرف عليها الأداة وحدها وتستعيدها مباشرة دون الحاجة لحفظ كلمة مرور.",
+            Text = "تقوم الأداة بتشفير النسخة الاحتياطية لك تلقائياً وتستعيدها مباشرة دون الحاجة لكلمة مرور.",
             AutoSize = true,
             MaximumSize = new Size(740, 0),
-            Padding = new Padding(0, 0, 22, 10),
+            Padding = new Padding(0, 0, 22, 4),
             AccessibleName = "وصف التشفير الآلي"
         };
 
@@ -462,34 +511,31 @@ public sealed class DriversPanel : UserControl, INavigableSection
             AccessibleDescription = "تشفير النسخة الاحتياطية بكلمة مرور من اختيارك؛ إذا نسيتها لا يمكن استعادة النسخة"
         };
 
-        var pwd1Row = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+        var pwdRow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
         var pwd1Lbl = new Label { Text = "كلمة المرور:", AutoSize = true, Padding = new Padding(0, 6, 0, 0) };
         _backupPwd1Box = new TextBox
         {
-            Width = 260,
+            Width = 185,
             UseSystemPasswordChar = true,
             Enabled = false,
             AccessibleName = "كلمة مرور النسخة الاحتياطية"
         };
-        pwd1Row.Controls.AddRange([pwd1Lbl, _backupPwd1Box]);
-
-        var pwd2Row = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
-        var pwd2Lbl = new Label { Text = "تأكيد كلمة المرور:", AutoSize = true, Padding = new Padding(0, 6, 0, 0) };
+        var pwd2Lbl = new Label { Text = "تأكيدها:", AutoSize = true, Padding = new Padding(8, 6, 0, 0) };
         _backupPwd2Box = new TextBox
         {
-            Width = 260,
+            Width = 185,
             UseSystemPasswordChar = true,
             Enabled = false,
             AccessibleName = "تأكيد كلمة مرور النسخة الاحتياطية"
         };
-        pwd2Row.Controls.AddRange([pwd2Lbl, _backupPwd2Box]);
+        pwdRow.Controls.AddRange([pwd1Lbl, _backupPwd1Box, pwd2Lbl, _backupPwd2Box]);
 
         _backupPwdWarnLabel = new Label
         {
             Text = "تنبيه: إذا نسيت كلمة المرور فلن تتمكن من استعادة النسخة الاحتياطية ولا بأي شكل كان.",
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.TopRight,
-            Padding = new Padding(0, 4, 22, 0),
+            Padding = new Padding(0, 2, 22, 0),
             AccessibleName = "تحذير نسيان كلمة مرور النسخة الاحتياطية"
         };
 
@@ -505,14 +551,13 @@ public sealed class DriversPanel : UserControl, INavigableSection
         protLayout.Controls.Add(_autoEncryptRadio, 0, 0);
         protLayout.Controls.Add(autoDescLbl, 0, 1);
         protLayout.Controls.Add(_customPwdRadio, 0, 2);
-        protLayout.Controls.Add(pwd1Row, 0, 3);
-        protLayout.Controls.Add(pwd2Row, 0, 4);
-        protLayout.Controls.Add(_backupPwdWarnLabel, 0, 5);
+        protLayout.Controls.Add(pwdRow, 0, 3);
+        protLayout.Controls.Add(_backupPwdWarnLabel, 0, 4);
         protectGroup.Controls.Add(protLayout);
 
         _backupStatusLabel = new Label
         {
-            Text = "جاهز لنسخ جميع تعريفات الجهاز احتياطياً في ملف واحد محمي (.wscdrv).",
+            Text = "حدّد التعريفات المطلوب نسخها احتياطياً من القائمة أعلاه ثم اضغط «بدء النسخ الاحتياطي للمحدد».",
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleRight,
             AccessibleName = "حالة النسخ الاحتياطي للتعريفات"
@@ -532,13 +577,13 @@ public sealed class DriversPanel : UserControl, INavigableSection
             Dock = DockStyle.Fill,
             FlowDirection = FlowDirection.RightToLeft,
             AutoSize = true,
-            Padding = new Padding(0, 8, 0, 0)
+            Padding = new Padding(0, 6, 0, 0)
         };
         _startBackupBtn = NvdaHelper.CreateAccessibleButton(
-            "بدء النسخ الاحتياطي الآن",
-            "تصدير وضغط وتشفير جميع تعريفات الجهاز في ملف .wscdrv واحد",
+            "بدء النسخ الاحتياطي للمحدد",
+            "تصدير وضغط وتشفير التعريفات المحددة فقط في ملف .wscdrv واحد",
             async (_, _) => await StartBackupAsync(),
-            205);
+            215);
         _cancelBackupBtn = NvdaHelper.CreateAccessibleButton(
             "إلغاء العملية",
             "إيقاف عملية النسخ الاحتياطي الجارية",
@@ -548,15 +593,61 @@ public sealed class DriversPanel : UserControl, INavigableSection
 
         btnRow.Controls.AddRange([_startBackupBtn, _cancelBackupBtn]);
 
-        layout.Controls.Add(introLbl, 0, 0);
-        layout.Controls.Add(pathGroup, 0, 1);
-        layout.Controls.Add(protectGroup, 0, 2);
-        layout.Controls.Add(_backupStatusLabel, 0, 3);
-        layout.Controls.Add(_backupProgressBar, 0, 4);
-        layout.Controls.Add(btnRow, 0, 5);
+        layout.Controls.Add(topToolbar, 0, 0);
+        layout.Controls.Add(_backupDriversList, 0, 1);
+        layout.Controls.Add(pathGroup, 0, 2);
+        layout.Controls.Add(protectGroup, 0, 3);
+        layout.Controls.Add(_backupStatusLabel, 0, 4);
+        layout.Controls.Add(_backupProgressBar, 0, 5);
+        layout.Controls.Add(btnRow, 0, 6);
 
         panel.Controls.Add(layout);
         return panel;
+    }
+
+    private Task EnsureInstalledDriversLoadedAsync()
+    {
+        if (_installedDriversLoaded)
+            return Task.CompletedTask;
+        return LoadInstalledDriversAsync(forceReload: false);
+    }
+
+    private async Task LoadInstalledDriversAsync(bool forceReload)
+    {
+        if (_isBusy) return;
+        if (_installedDriversLoaded && !forceReload) return;
+
+        SetBusy(true, cancelButton: _cancelBackupBtn);
+        _backupStatusLabel.Text = "جاري قراءة قائمة تعريفات الجهاز المثبّتة...";
+        _statusCallback(_backupStatusLabel.Text, false);
+
+        try
+        {
+            var res = await _driverService.ListInstalledThirdPartyDriversAsync(_activeCts!.Token);
+            _installedDrivers = res.Drivers;
+            _installedDriversLoaded = res.Success;
+
+            _backupDriversList.BeginUpdate();
+            _backupDriversList.Items.Clear();
+            foreach (var d in _installedDrivers)
+            {
+                var item = new ListViewItem(d.DisplayName) { Checked = true, Tag = d };
+                item.SubItems.Add(string.IsNullOrWhiteSpace(d.ClassName) ? "—" : d.ClassName);
+                item.SubItems.Add(string.IsNullOrWhiteSpace(d.Provider) ? "—" : d.Provider);
+                item.SubItems.Add(string.IsNullOrWhiteSpace(d.Version) ? "—" : d.Version);
+                item.SubItems.Add(string.IsNullOrWhiteSpace(d.Date) ? "—" : d.Date);
+                item.SubItems.Add(d.PublishedName);
+                _backupDriversList.Items.Add(item);
+            }
+            _backupDriversList.EndUpdate();
+
+            _backupStatusLabel.Text = res.MessageAr;
+            _statusCallback(res.MessageAr, !res.Success);
+        }
+        finally
+        {
+            SetBusy(false, cancelButton: _cancelBackupBtn);
+        }
     }
 
     private void BrowseBackupDestination()
@@ -579,6 +670,20 @@ public sealed class DriversPanel : UserControl, INavigableSection
     private async Task StartBackupAsync()
     {
         if (_isBusy) return;
+
+        var checkedEntries = _backupDriversList.CheckedItems
+            .Cast<ListViewItem>()
+            .Select(i => i.Tag as DriverBackupEntry)
+            .Where(d => d != null)
+            .Cast<DriverBackupEntry>()
+            .ToList();
+
+        if (_installedDrivers.Count > 0 && checkedEntries.Count == 0)
+        {
+            _statusCallback("يرجى تحديد تعريف واحد على الأقل من القائمة قبل بدء النسخ الاحتياطي.", true);
+            MessageBox.Show(this, "يرجى تحديد تعريف واحد على الأقل من القائمة للنسخ الاحتياطي.", "تنبيه", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
 
         var destPath = _backupPathBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(destPath))
@@ -621,6 +726,12 @@ public sealed class DriversPanel : UserControl, INavigableSection
             customPwd = _backupPwd1Box.Text;
         }
 
+        // إذا حدّد المستخدم الكل نستخدم التصدير الجماعي السريع (*) وإلا نصدّر المحدد فقط
+        IReadOnlyList<string>? selectedPublished =
+            _installedDrivers.Count > 0 && checkedEntries.Count < _installedDrivers.Count
+                ? checkedEntries.Select(e => e.PublishedName).ToList()
+                : null;
+
         SetBusy(true, cancelButton: _cancelBackupBtn);
         _backupProgressBar.Value = 5;
 
@@ -635,7 +746,8 @@ public sealed class DriversPanel : UserControl, INavigableSection
                 _statusCallback(p.StageAr, false);
             });
 
-            var res = await _driverService.BackupDriversToProtectedFileAsync(destPath, mode, customPwd, progress, _activeCts!.Token);
+            var res = await _driverService.BackupDriversToProtectedFileAsync(
+                destPath, mode, customPwd, selectedPublished, progress, _activeCts!.Token);
             _backupProgressBar.Value = res.Success ? 100 : 0;
             _backupStatusLabel.Text = res.MessageAr.Replace("\n", " ");
             _logger.Append("التعريفات", "نسخ احتياطي للتعريفات (.wscdrv)", res.Success, res.MessageAr);
@@ -666,14 +778,14 @@ public sealed class DriversPanel : UserControl, INavigableSection
     {
         var panel = new Panel { Dock = DockStyle.Fill };
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6 };
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 82));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // شريط فتح النسخة والتحديد أعلى القائمة
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 76)); // معلومات النسخة
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); // القائمة
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26)); // الحالة
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24)); // شريط التقدم
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // أزرار الاستعادة والإلغاء
 
-        var sourceRow = new FlowLayoutPanel
+        var topToolbar = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
             FlowDirection = FlowDirection.RightToLeft,
@@ -684,20 +796,25 @@ public sealed class DriversPanel : UserControl, INavigableSection
             "فتح ملف نسخة احتياطية (.wscdrv)...",
             "اختيار ملف نسخة تعريفات محمية بامتداد .wscdrv لمعاينة محتوياته واستعادته",
             (_, _) => OpenRestoreArchiveFile(),
-            255);
+            245);
         _restoreOpenFolderBtn = NvdaHelper.CreateAccessibleButton(
             "فتح مجلد تعريفات عادي...",
             "اختيار مجلد يحتوي على ملفات تعريفات غير مضغوطة (.inf)",
             (_, _) => OpenRestoreFolder(),
-            195);
-        _restoreSourceBox = new TextBox
-        {
-            Width = 310,
-            ReadOnly = true,
-            BackColor = SystemColors.Window,
-            AccessibleName = "مسار النسخة الاحتياطية المفتوحة حالياً"
-        };
-        sourceRow.Controls.AddRange([_restoreOpenArchiveBtn, _restoreOpenFolderBtn, _restoreSourceBox]);
+            185);
+        _restoreSelectAllBtn = NvdaHelper.CreateAccessibleButton(
+            "تحديد الكل",
+            "تحديد جميع التعريفات في النسخة الاحتياطية",
+            (_, _) => SetAllChecks(_restoreDriversList, true),
+            105);
+        _restoreClearSelBtn = NvdaHelper.CreateAccessibleButton(
+            "إلغاء التحديد",
+            "إلغاء تحديد جميع التعريفات في القائمة",
+            (_, _) => SetAllChecks(_restoreDriversList, false),
+            115);
+        topToolbar.Controls.AddRange([_restoreOpenArchiveBtn, _restoreOpenFolderBtn, _restoreSelectAllBtn, _restoreClearSelBtn]);
+
+        _restoreSourceBox = new TextBox { Visible = false };
 
         _restoreInfoBox = new TextBox
         {
@@ -707,7 +824,7 @@ public sealed class DriversPanel : UserControl, INavigableSection
             Dock = DockStyle.Fill,
             BackColor = SystemColors.Window,
             AccessibleName = "معلومات النسخة الاحتياطية للتعريفات",
-            Text = "اختر ملف نسخة احتياطية (.wscdrv) أو مجلد تعريفات لعرض تفاصيله وقائمة التعريفات بداخله."
+            Text = "اختر ملف نسخة احتياطية (.wscdrv) أو مجلد تعريفات من الأعلى لعرض تفاصيله وقائمة التعريفات بداخله."
         };
 
         _restoreDriversList = NvdaHelper.CreateAccessibleListView(
@@ -737,7 +854,7 @@ public sealed class DriversPanel : UserControl, INavigableSection
             AccessibleName = "شريط تقدم استعادة التعريفات"
         };
 
-        var btnRow = new FlowLayoutPanel
+        var bottomRow = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
             FlowDirection = FlowDirection.RightToLeft,
@@ -748,34 +865,24 @@ public sealed class DriversPanel : UserControl, INavigableSection
             "استعادة التعريفات المحددة",
             "استعادة وتثبيت التعريفات المحددة في القائمة عبر pnputil",
             async (_, _) => await StartRestoreAsync(),
-            200);
+            205);
         _restoreStartBtn.Enabled = false;
 
-        _restoreSelectAllBtn = NvdaHelper.CreateAccessibleButton(
-            "تحديد الكل",
-            "تحديد جميع التعريفات في النسخة الاحتياطية",
-            (_, _) => SetAllChecks(_restoreDriversList, true),
-            105);
-        _restoreClearSelBtn = NvdaHelper.CreateAccessibleButton(
-            "إلغاء التحديد",
-            "إلغاء تحديد جميع التعريفات في القائمة",
-            (_, _) => SetAllChecks(_restoreDriversList, false),
-            115);
         _restoreCancelBtn = NvdaHelper.CreateAccessibleButton(
             "إلغاء العملية",
             "إيقاف عملية الاستعادة الجارية",
             (_, _) => _activeCts?.Cancel(),
-            120);
+            125);
         _restoreCancelBtn.Enabled = false;
 
-        btnRow.Controls.AddRange([_restoreStartBtn, _restoreSelectAllBtn, _restoreClearSelBtn, _restoreCancelBtn]);
+        bottomRow.Controls.AddRange([_restoreStartBtn, _restoreCancelBtn]);
 
-        layout.Controls.Add(sourceRow, 0, 0);
+        layout.Controls.Add(topToolbar, 0, 0);
         layout.Controls.Add(_restoreInfoBox, 0, 1);
         layout.Controls.Add(_restoreDriversList, 0, 2);
         layout.Controls.Add(_restoreStatusLabel, 0, 3);
         layout.Controls.Add(_restoreProgressBar, 0, 4);
-        layout.Controls.Add(btnRow, 0, 5);
+        layout.Controls.Add(bottomRow, 0, 5);
 
         panel.Controls.Add(layout);
         return panel;
@@ -825,10 +932,12 @@ public sealed class DriversPanel : UserControl, INavigableSection
                     : "محمية بكلمة مرور مخصصة (ستُطلب عند بدء الاستعادة)");
 
             var sb = new StringBuilder();
-            sb.AppendLine($"نوع المصدر: {(isArchive ? "ملف نسخة احتياطية محمية (.wscdrv)" : "مجلد تعريفات عادي")} | الحماية: {protText}");
+            sb.AppendLine($"المسار: {path}");
+            sb.AppendLine($"الحماية: {protText}");
             if (!string.IsNullOrWhiteSpace(manifest.DeviceModel))
-                sb.AppendLine($"الجهاز المصدر: {manifest.DeviceModel} | تاريخ النسخة: {manifest.CreatedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm}");
-            sb.AppendLine($"عدد التعريفات المتوفرة للاستعادة: {manifest.DriverCount} تعريف (الحجم غير المضغوط: {ByteSizeFormatter.Format(manifest.UncompressedBytes)})");
+                sb.AppendLine($"الجهاز المصدر: {manifest.DeviceModel} | التاريخ: {manifest.CreatedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm} | العدد: {manifest.DriverCount} تعريف");
+            else
+                sb.AppendLine($"عدد التعريفات المتوفرة للاستعادة: {manifest.DriverCount} تعريف");
             _restoreInfoBox.Text = sb.ToString();
 
             _restoreDriversList.BeginUpdate();
@@ -997,7 +1106,7 @@ public sealed class DriversPanel : UserControl, INavigableSection
         return (false, string.Empty);
     }
 
-    private void SetBusy(bool busy, Button cancelButton)
+    private void SetBusy(bool busy, Button cancelButton, bool keepWuSearchFocusable = false)
     {
         _isBusy = busy;
         if (busy)
@@ -1011,8 +1120,9 @@ public sealed class DriversPanel : UserControl, INavigableSection
             _activeCts = null;
         }
 
-        _wuSearchBtn.Enabled = !busy;
+        _wuSearchBtn.Enabled = keepWuSearchFocusable || !busy;
         _wuInstallBtn.Enabled = !busy && _lastWuDrivers.Count > 0;
+        _backupLoadListBtn.Enabled = !busy;
         _startBackupBtn.Enabled = !busy;
         _restoreOpenArchiveBtn.Enabled = !busy;
         _restoreOpenFolderBtn.Enabled = !busy;
