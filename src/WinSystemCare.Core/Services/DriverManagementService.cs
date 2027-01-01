@@ -570,7 +570,7 @@ public sealed class DriverManagementService
                 map[Path.GetFileName(current.PublishedName)] = current;
         }
 
-        foreach (var raw in output.Split(['\r', '\n']))
+        foreach (var raw in output.Replace("\r\n", "\n").Split('\n'))
         {
             var line = raw.Trim();
             if (line.Length == 0)
