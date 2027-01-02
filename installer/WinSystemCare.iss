@@ -109,6 +109,7 @@ Name: "{autodesktop}\أداة صيانة النظام"; Filename: "{app}\WinSyst
 [Run]
 Filename: "{app}\WinSystemCare.exe"; Description: "تشغيل أداة صيانة النظام الآن"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\WinSystemCare.exe"; Flags: nowait skipifnotsilent; Check: ShouldLaunchAfterSilentUpgrade
+Filename: "{app}\WinSystemCare.exe"; Parameters: "--minimized"; Flags: nowait skipifnotsilent; Check: ShouldLaunchMinimizedAfterSilentUpgrade
 
 [UninstallRun]
 ; تنظيف جميع مهام المجدول التلقائي ومجلد \WinSystemCare الفارغ من Windows Task Scheduler عند إلغاء التثبيت
@@ -123,19 +124,29 @@ var
   GIsExistingInstall: Boolean;
   GVersionCompare: Integer;
 
-function ShouldLaunchAfterSilentUpgrade: Boolean;
+function HasCommandLineSwitch(const SwitchName: string): Boolean;
 var
   I: Integer;
 begin
   Result := False;
   for I := 1 to ParamCount do
   begin
-    if CompareText(ParamStr(I), '/LAUNCHAFTER') = 0 then
+    if CompareText(ParamStr(I), SwitchName) = 0 then
     begin
       Result := True;
       Exit;
     end;
   end;
+end;
+
+function ShouldLaunchAfterSilentUpgrade: Boolean;
+begin
+  Result := HasCommandLineSwitch('/LAUNCHAFTER');
+end;
+
+function ShouldLaunchMinimizedAfterSilentUpgrade: Boolean;
+begin
+  Result := HasCommandLineSwitch('/LAUNCHMINIMIZED');
 end;
 
 function ParseVersionPart(var S: string): Integer;

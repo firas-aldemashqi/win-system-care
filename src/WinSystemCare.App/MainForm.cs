@@ -38,6 +38,7 @@ public sealed class MainForm : Form
     private readonly NotifyIcon _trayIcon;
     private readonly System.Windows.Forms.Timer _silentRefreshTimer;
     private readonly System.Windows.Forms.Timer _ramRuleMonitorTimer;
+    private readonly System.Windows.Forms.Timer _updateCheckTimer;
 
     private readonly DashboardPanel _dashboardPanel;
     private readonly StoragePanel _storagePanel;
@@ -63,6 +64,10 @@ public sealed class MainForm : Form
 
     private bool _allowRealClose;
     private int _activeSectionIndex = -1;
+    private bool _isBackgroundUpdateInProgress;
+    private string _lastNotifiedUpdateTag = string.Empty;
+    private string? _pendingBackgroundUpdateSetupPath;
+    private string? _pendingBackgroundUpdateTag;
 
     public MainForm(
         SettingsStore settingsStore,
@@ -172,10 +177,9 @@ public sealed class MainForm : Form
         _settingsPanel = new AppSettingsPanel(
             _settings,
             _settingsStore,
-            _schedulerService,
             _logger,
             SetStatusAndAnnounce,
-            onSettingsReplaced: _ => OnScheduledRulesChanged());
+            onSettingsSaved: _ => ConfigurePeriodicUpdateTimer());
 
         _aboutPanel = new AboutPanel(_updateService, _logger, SetStatusAndAnnounce, RequestCleanExitForUpdate);
 
@@ -325,6 +329,11 @@ public sealed class MainForm : Form
         _ramRuleMonitorTimer.Tick += async (_, _) => await CheckRamThresholdRulesAsync();
         _ramRuleMonitorTimer.Start();
 
+        // مؤقت الفحص الدوري للتحديثات (يعمل ضمن نفس العملية الواحدة دون أي عملية إضافية)
+        _updateCheckTimer = new System.Windows.Forms.Timer { Interval = 3_600_000 };
+        _updateCheckTimer.Tick += async (_, _) => await CheckForUpdatesAutomaticallyAsync(isStartup: false, startMinimized: !Visible);
+        ConfigurePeriodicUpdateTimer();
+
         HandleCreated += (_, _) => SyncRuleGlobalHotkeys();
 
         Load += async (_, _) =>
@@ -371,6 +380,25 @@ public sealed class MainForm : Form
                 }
             }
 
+            // إشعار اكتمال التحديث التلقائي بالخلفية مرة واحدة بعد إعادة التشغيل
+            if (!string.IsNullOrWhiteSpace(_settings.PendingAutoUpdateCompletedVersion))
+            {
+                var updatedTag = _settings.PendingAutoUpdateCompletedVersion;
+                _settings.PendingAutoUpdateCompletedVersion = string.Empty;
+                _settingsStore.Save(_settings);
+
+                var doneMsg = $"تم تحديث أداة صيانة النظام تلقائياً بنجاح إلى الإصدار ({updatedTag}).";
+                _logger.Append("التحديث التلقائي", "اكتمال التحديث التلقائي", true, doneMsg);
+                if (startMinimized && _trayIcon.Visible)
+                {
+                    _trayIcon.ShowBalloonTip(4000, "اكتمل تحديث أداة صيانة النظام", doneMsg, ToolTipIcon.Info);
+                }
+                else
+                {
+                    SetStatusAndAnnounce(doneMsg, urgent: false);
+                }
+            }
+
             if (!string.IsNullOrWhiteSpace(_startupSettingsWarningAr))
             {
                 SetStatusAndAnnounce(_startupSettingsWarningAr, urgent: true);
@@ -401,15 +429,28 @@ public sealed class MainForm : Form
                 }
             }
 
-            // البحث التلقائي الهادئ عن التحديثات عند كل دخول للأداة (يعرض نافذة التحديث فقط إذا توفر إصدار أحدث)
+            // البحث التلقائي عن التحديثات عند الدخول للأداة
             if (_settings.CheckForUpdatesOnStartup)
             {
-                _ = CheckStartupUpdatesAsync(startMinimized);
+                _ = CheckForUpdatesAutomaticallyAsync(isStartup: true, startMinimized: startMinimized);
             }
         };
 
         FormClosing += (_, e) =>
         {
+            // إذا كان هناك تحديث تلقائي جاهز بانتظار إغلاق المستخدم للنافذة، نطبّقه الآن بهدوء
+            if (!_allowRealClose &&
+                e.CloseReason == CloseReason.UserClosing &&
+                !string.IsNullOrWhiteSpace(_pendingBackgroundUpdateSetupPath) &&
+                File.Exists(_pendingBackgroundUpdateSetupPath) &&
+                !_driversPanel.IsBusy &&
+                (_dellBiosPanel == null || !_dellBiosPanel.HasUnsavedChanges))
+            {
+                bool keepInTrayAfterUpgrade = HasAnyEnabledScheduledRule();
+                LaunchDeferredBackgroundUpgrade(keepInTrayAfterUpgrade);
+                _allowRealClose = true;
+            }
+
             // تبقى في صينية النظام عند الإغلاق فقط إذا كانت هناك مهام مجدولة/تلقائية مفعّلة
             if (!_allowRealClose && e.CloseReason == CloseReason.UserClosing && HasAnyEnabledScheduledRule())
             {
@@ -442,12 +483,17 @@ public sealed class MainForm : Form
             _silentRefreshTimer.Dispose();
             _ramRuleMonitorTimer.Stop();
             _ramRuleMonitorTimer.Dispose();
+            _updateCheckTimer.Stop();
+            _updateCheckTimer.Dispose();
             _trayIcon.Visible = false;
             _trayIcon.Dispose();
             _trayMenu.Dispose();
 
-            // تنظيف التخزين المؤقت الخاص بالأداة داخل %TEMP% تلقائياً عند الخروج النهائي (دون مساس بإعدادات المستخدم)
-            UpdateService.CleanupAllAppTempCache();
+            // تنظيف التخزين المؤقت الخاص بالأداة داخل %TEMP% تلقائياً عند الخروج النهائي (دون حذف المثبّت الجاري تطبيقه الآن)
+            if (string.IsNullOrWhiteSpace(_pendingBackgroundUpdateSetupPath))
+            {
+                UpdateService.CleanupAllAppTempCache();
+            }
         };
     }
 
@@ -800,35 +846,146 @@ public sealed class MainForm : Form
         return $"اختصارات سريعة:\nEnter / مسافة: فتح القسم\nF6: تبديل القائمة والمحتوى\n{rangeText}: فتح قسم مباشر\nCtrl+Shift+R: حالة الرام\n{hotkeyLine}";
     }
 
-    private async Task CheckStartupUpdatesAsync(bool startMinimized)
+    private void ConfigurePeriodicUpdateTimer()
     {
-        var result = await _aboutPanel.CheckForUpdatesSilentlyAsync();
-        if (result == null || !result.Success || !result.IsUpdateAvailable || string.IsNullOrWhiteSpace(result.AssetDownloadUrl))
-            return;
-
-        if (IsDisposed || !IsHandleCreated)
-            return;
-
-        if (startMinimized || !Visible)
+        if (!_settings.CheckForUpdatesOnStartup || _settings.UpdateCheckIntervalHours <= 0)
         {
-            if (_trayIcon.Visible)
-            {
-                _trayIcon.ShowBalloonTip(3500, "تحديث جديد متاح",
-                    $"يتوفر الإصدار {result.LatestTag} من أداة صيانة النظام. افتح الأداة ثم «حول» لتنزيله.",
-                    ToolTipIcon.Info);
-            }
+            _updateCheckTimer.Stop();
             return;
         }
 
-        if (UpdateAvailableDialog.PromptDownload(this, _aboutPanel.CurrentVersion, result))
+        int hours = Math.Clamp(_settings.UpdateCheckIntervalHours, 1, 24);
+        _updateCheckTimer.Interval = hours * 3_600_000;
+        if (!_updateCheckTimer.Enabled)
+            _updateCheckTimer.Start();
+    }
+
+    private async Task CheckForUpdatesAutomaticallyAsync(bool isStartup, bool startMinimized)
+    {
+        if (!_settings.CheckForUpdatesOnStartup || _isBackgroundUpdateInProgress)
+            return;
+
+        // إذا كان التحديث جاهزاً بالفعل للتطبيق عند الإغلاق، لا نعيد التنزيل
+        if (!string.IsNullOrWhiteSpace(_pendingBackgroundUpdateSetupPath) && File.Exists(_pendingBackgroundUpdateSetupPath))
+            return;
+
+        _isBackgroundUpdateInProgress = true;
+        try
         {
-            _navList.SelectedIndex = _aboutSectionIndex;
-            ShowSection(_aboutSectionIndex, moveFocusToContent: false, announce: false);
-            await _aboutPanel.OpenUpdatesPageAndStartDownloadAsync();
+            var result = await _aboutPanel.CheckForUpdatesSilentlyAsync();
+            if (result == null || !result.Success || !result.IsUpdateAvailable || string.IsNullOrWhiteSpace(result.AssetDownloadUrl))
+                return;
+
+            if (IsDisposed || !IsHandleCreated)
+                return;
+
+            // الوضع 1: التثبيت التلقائي في الخلفية مفعّل
+            if (_settings.AutoInstallUpdatesInBackground)
+            {
+                if (_trayIcon.Visible)
+                {
+                    _trayIcon.ShowBalloonTip(
+                        3500,
+                        "تحديث أداة صيانة النظام",
+                        $"تم العثور على الإصدار {result.LatestTag} — جارٍ تنزيل التحديث تلقائياً في الخلفية...",
+                        ToolTipIcon.Info);
+                }
+                else if (Visible)
+                {
+                    SetStatusAndAnnounce($"تم العثور على الإصدار {result.LatestTag} — جارٍ تنزيل التحديث تلقائياً في الخلفية...", urgent: false);
+                }
+
+                var dl = await _updateService.DownloadAndVerifyUpdateAsync(result);
+                if (!dl.Success || string.IsNullOrWhiteSpace(dl.DownloadedPath))
+                {
+                    _logger.Append("التحديث التلقائي", $"فشل تنزيل الإصدار {result.LatestTag}", false, dl.MessageAr);
+                    return;
+                }
+
+                _pendingBackgroundUpdateSetupPath = dl.DownloadedPath;
+                _pendingBackgroundUpdateTag = result.LatestTag;
+
+                // إذا كانت النافذة مخفية في صينية النظام ولا توجد عمليات حساسة جارية: نطبّق التحديث صامتاً فوراً
+                if ((startMinimized || !Visible) &&
+                    !_driversPanel.IsBusy &&
+                    (_dellBiosPanel == null || !_dellBiosPanel.HasUnsavedChanges))
+                {
+                    LaunchDeferredBackgroundUpgrade(launchMinimizedAfterUpgrade: true);
+                    _allowRealClose = true;
+                    Close();
+                }
+                else if (Visible)
+                {
+                    SetStatusAndAnnounce(
+                        $"تم تنزيل التحديث ({result.LatestTag}) في الخلفية وسيُثبّت تلقائياً فور إغلاقك للنافذة دون مقاطعة عملك.",
+                        urgent: false);
+                }
+
+                return;
+            }
+
+            // الوضع 2: البحث التلقائي فقط (بدون تثبيت تلقائي)
+            if (startMinimized || !Visible)
+            {
+                // لا نكرر نفس إشعار التحديث كل ساعة لنفس الإصدار
+                if (!_lastNotifiedUpdateTag.Equals(result.LatestTag, StringComparison.OrdinalIgnoreCase))
+                {
+                    _lastNotifiedUpdateTag = result.LatestTag;
+                    if (_trayIcon.Visible)
+                    {
+                        _trayIcon.ShowBalloonTip(
+                            4000,
+                            "تحديث جديد لأداة صيانة النظام",
+                            $"يتوفر الإصدار {result.LatestTag} من أداة صيانة النظام. افتح الأداة لتنزيله وتثبيته.",
+                            ToolTipIcon.Info);
+                    }
+                }
+                return;
+            }
+
+            if (isStartup && !_lastNotifiedUpdateTag.Equals(result.LatestTag, StringComparison.OrdinalIgnoreCase))
+            {
+                _lastNotifiedUpdateTag = result.LatestTag;
+                if (UpdateAvailableDialog.PromptDownload(this, _aboutPanel.CurrentVersion, result))
+                {
+                    _navList.SelectedIndex = _aboutSectionIndex;
+                    ShowSection(_aboutSectionIndex, moveFocusToContent: false, announce: false);
+                    await _aboutPanel.OpenUpdatesPageAndStartDownloadAsync();
+                }
+                else
+                {
+                    SetStatusAndAnnounce($"يتوفر تحديث جديد ({result.LatestTag}). يمكنك تنزيله لاحقاً من قسم «حول».", urgent: false);
+                }
+            }
+        }
+        finally
+        {
+            _isBackgroundUpdateInProgress = false;
+        }
+    }
+
+    private void LaunchDeferredBackgroundUpgrade(bool launchMinimizedAfterUpgrade)
+    {
+        if (string.IsNullOrWhiteSpace(_pendingBackgroundUpdateSetupPath) || !File.Exists(_pendingBackgroundUpdateSetupPath))
+            return;
+
+        var setupPath = _pendingBackgroundUpdateSetupPath;
+        var targetTag = _pendingBackgroundUpdateTag ?? string.Empty;
+        _pendingBackgroundUpdateSetupPath = null;
+        _pendingBackgroundUpdateTag = null;
+
+        _settings.PendingAutoUpdateCompletedVersion = targetTag;
+        _settingsStore.Save(_settings);
+
+        var currentExe = Environment.ProcessPath ?? Application.ExecutablePath;
+        var mode = UpdateService.DetectInstallMode(currentExe);
+        if (mode is AppInstallMode.InstalledSetup or AppInstallMode.InstalledSetupLight)
+        {
+            UpdateService.LaunchInstallerUpgrade(setupPath, launchMinimized: launchMinimizedAfterUpgrade);
         }
         else
         {
-            SetStatusAndAnnounce($"يتوفر تحديث جديد ({result.LatestTag}). يمكنك تنزيله لاحقاً من قسم «حول».", urgent: false);
+            UpdateService.LaunchInPlaceUpdateScript(setupPath, currentExe, Environment.ProcessId);
         }
     }
 

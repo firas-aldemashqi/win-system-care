@@ -1,110 +1,153 @@
 using WinSystemCare.App.Accessibility;
-using WinSystemCare.App.Dialogs;
 using WinSystemCare.Core.Models;
 using WinSystemCare.Core.Services;
 
 namespace WinSystemCare.App.Controls;
 
 /// <summary>
-/// قسم «الإعدادات» النظيف الخاص بسلوك الأداة نفسها فقط (بدون أي مهام مجدولة أو إعدادات SYSTEM أو رام تلقائي).
+/// قسم «الإعدادات» — صفحة واحدة بسيطة ومباشرة خاصة بسلوك الأداة والأمان والتحديثات فقط
+/// (بدون شريط فرعي وبدون تصدير/استيراد إعدادات مكرر).
 /// </summary>
-public sealed class AppSettingsPanel : UserControl, INavigableSection
+public sealed class AppSettingsPanel : UserControl
 {
+    private static readonly (int Hours, string LabelAr)[] UpdateIntervalChoices =
+    [
+        (0, "عند تشغيل الأداة فقط"),
+        (1, "كل ساعة (أثناء العمل في الخلفية)"),
+        (3, "كل 3 ساعات (أثناء العمل في الخلفية)"),
+        (6, "كل 6 ساعات (أثناء العمل في الخلفية)"),
+        (12, "كل 12 ساعة (أثناء العمل في الخلفية)"),
+        (24, "مرة يومياً (كل 24 ساعة)")
+    ];
+
     private readonly AppSettings _settings;
     private readonly SettingsStore _settingsStore;
-    private readonly SchedulerService _schedulerService;
     private readonly ExecutionLogger _logger;
     private readonly Action<string, bool> _statusCallback;
-    private readonly Action<AppSettings>? _onSettingsReplaced;
-    private readonly SettingsHubPanel _hub;
+    private readonly Action<AppSettings>? _onSettingsSaved;
 
     private readonly CheckedListBox _appOptionsList;
-
-    public bool CanGoBack => _hub.CanGoBack;
-    public bool TryGoBack() => _hub.TryGoBack();
-    public void ResetToHub() => _hub.ResetToHub();
-    public void FocusPrimaryControl() => _hub.FocusPrimaryControl();
+    private readonly ComboBox _updateIntervalCombo;
+    private bool _isLoading;
 
     public AppSettingsPanel(
         AppSettings settings,
         SettingsStore settingsStore,
-        SchedulerService schedulerService,
         ExecutionLogger logger,
         Action<string, bool> statusCallback,
-        Action<AppSettings>? onSettingsReplaced = null)
+        Action<AppSettings>? onSettingsSaved = null)
     {
         _settings = settings;
         _settingsStore = settingsStore;
-        _schedulerService = schedulerService;
         _logger = logger;
         _statusCallback = statusCallback;
-        _onSettingsReplaced = onSettingsReplaced;
+        _onSettingsSaved = onSettingsSaved;
 
         NvdaHelper.ApplyRtlDefaults(this);
         Dock = DockStyle.Fill;
         AccessibleName = "الإعدادات";
 
-        _hub = new SettingsHubPanel(
-            "إعدادات أداة صيانة النظام",
-            "إعدادات سلوك الأداة والأمان والنسخ الاحتياطي فقط (لإدارة المهام التلقائية والمجدول والاختصار العالمي افتح قسم «المجدول التلقائي»).");
-
-        var generalPanel = new Panel { Dock = DockStyle.Fill };
-        _appOptionsList = BuildGeneralSettingsTab(generalPanel);
-
-        var backupPanel = new Panel { Dock = DockStyle.Fill };
-        BuildBackupTab(backupPanel);
-
-        _hub.AddSubPage(
-            "إعدادات الأداة والأمان",
-            "تخصيص نقاط الاستعادة، سلوك حذف الملفات الشخصية إلى سلة المحذوفات، والتحقق التلقائي من التحديثات.",
-            generalPanel,
-            () => { LoadSettingsIntoControls(); return Task.CompletedTask; });
-
-        _hub.AddSubPage(
-            "النسخ الاحتياطي واستعادة الإعدادات",
-            "حفظ نسخة احتياطية كاملة من إعدادات الأداة وقوائم الاستثناءات والمهام المجدولة أو استعادتها.",
-            backupPanel);
-
-        Controls.Add(_hub);
-        LoadSettingsIntoControls();
-    }
-
-    private CheckedListBox BuildGeneralSettingsTab(Panel tab)
-    {
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            Padding = new Padding(12),
+            RowCount = 5,
+            ColumnCount = 1
+        };
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
 
+        layout.Controls.Add(NvdaHelper.CreateHeading("إعدادات أداة صيانة النظام"), 0, 0);
+
         var optionsGroup = new GroupBox
         {
-            Text = "خيارات سلوك الأداة والأمان (تصفح بالأسهم وحدد بالمسافة)",
+            Text = "خيارات الأمان والتحديثات (تصفح بالأسهم وحدد بالمسافة)",
             Dock = DockStyle.Fill,
             Padding = new Padding(10)
         };
 
-        var optionsList = new CheckedListBox
+        _appOptionsList = new CheckedListBox
         {
             Dock = DockStyle.Fill,
             CheckOnClick = true,
             IntegralHeight = false,
-            AccessibleName = "قائمة إعدادات الأداة والأمان",
+            AccessibleName = "قائمة إعدادات الأداة والأمان والتحديثات",
             AccessibleDescription = "استخدم الأسهم ومفتاح المسافة لتفعيل أو تعطيل كل إعداد ثم اضغط حفظ الإعدادات"
         };
-        NvdaHelper.AttachListBoxShortcuts(optionsList);
-        optionsList.Items.Add("إنشاء نقطة استعادة للنظام تلقائياً قبل حذف التطبيقات أو تعديل الخدمات (موصى به)", false);
-        optionsList.Items.Add("نقل الملفات الكبيرة والمكررة المحذوفة يدوياً إلى سلة المحذوفات بدلاً من الحذف النهائي", false);
-        optionsList.Items.Add("البحث التلقائي عن التحديثات عند كل تشغيل للأداة", false);
-        optionsGroup.Controls.Add(optionsList);
+        NvdaHelper.AttachListBoxShortcuts(_appOptionsList);
+        _appOptionsList.Items.Add("إنشاء نقطة استعادة للنظام تلقائياً قبل حذف التطبيقات أو تعديل الخدمات (موصى به)", false);
+        _appOptionsList.Items.Add("نقل الملفات الكبيرة والمكررة المحذوفة يدوياً إلى سلة المحذوفات بدلاً من الحذف النهائي", false);
+        _appOptionsList.Items.Add("البحث التلقائي عن التحديثات وإظهار إشعار عند توفر إصدار جديد", false);
+        _appOptionsList.Items.Add("تنزيل وتثبيت التحديثات تلقائياً في الخلفية (مع إشعار عند البدء والاكتمال)", false);
+        _appOptionsList.ItemCheck += (_, e) =>
+        {
+            if (_isLoading)
+                return;
+
+            if (e.Index == 2)
+            {
+                bool willEnable = e.NewValue == CheckState.Checked;
+                if (IsHandleCreated)
+                    BeginInvoke(() => UpdateAutoUpdateDependents(willEnable));
+                else
+                    UpdateAutoUpdateDependents(willEnable);
+            }
+            else if (e.Index == 3 && e.NewValue == CheckState.Checked && !_appOptionsList.GetItemChecked(2))
+            {
+                // تفعيل التثبيت التلقائي يفعّل البحث التلقائي تلقائياً
+                if (IsHandleCreated)
+                    BeginInvoke(() =>
+                    {
+                        _appOptionsList.SetItemChecked(2, true);
+                        UpdateAutoUpdateDependents(true);
+                    });
+            }
+        };
+        optionsGroup.Controls.Add(_appOptionsList);
+
+        var intervalGroup = new GroupBox
+        {
+            Text = "فترة البحث التلقائي عن التحديثات (تعمل ضمن نفس عملية صينية النظام بدون أي عملية إضافية)",
+            Dock = DockStyle.Fill,
+            Padding = new Padding(8)
+        };
+        var intervalRow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.RightToLeft,
+            WrapContents = false
+        };
+        intervalRow.Controls.Add(new Label
+        {
+            Text = "التحقق من التحديثات:",
+            AutoSize = true,
+            Margin = new Padding(4, 7, 4, 4)
+        });
+        _updateIntervalCombo = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Width = 310,
+            AccessibleName = "فترة البحث التلقائي عن التحديثات",
+            AccessibleDescription = "اختر الفاصل الزمني للتحقق من تحديثات الأداة أثناء عمل المهام المجدولة في الخلفية"
+        };
+        foreach (var (_, label) in UpdateIntervalChoices)
+        {
+            _updateIntervalCombo.Items.Add(label);
+        }
+        intervalRow.Controls.Add(_updateIntervalCombo);
+        intervalGroup.Controls.Add(intervalRow);
 
         var noteLabel = new Label
         {
-            Text = "ملاحظة: أصبحت جميع المهام التلقائية (الوقت، مراقبة نسبة الرام، والاختصار العالمي) ونطاق التشغيل (SYSTEM) تُدار من قسم «المجدول التلقائي» المستقل، ولا تعمل أيقونة صينية النظام إلا عند وجود مهمة مفعّلة.",
+            Text = "ملاحظة: لا تُنشئ الأداة أي عملية إضافية في مدير المهام لأجل التحديثات؛ الفحص الدوري يعمل فقط أثناء وجود مهام مجدولة مفعّلة في صينية النظام، وإلا فيحدث الفحص عند فتح الأداة فقط.",
             Dock = DockStyle.Fill,
             AutoSize = true,
-            Padding = new Padding(4, 6, 4, 6),
+            Padding = new Padding(4, 4, 4, 4),
             ForeColor = SystemColors.ControlDarkDark,
-            AccessibleName = "ملاحظة حول تنظيم المجدول وصينية النظام"
+            AccessibleName = "ملاحظة حول طريقة عمل التحديث التلقائي"
         };
 
         var footer = new FlowLayoutPanel
@@ -116,179 +159,72 @@ public sealed class AppSettingsPanel : UserControl, INavigableSection
         };
         footer.Controls.Add(NvdaHelper.CreateAccessibleButton(
             "حفظ الإعدادات",
-            "حفظ تفضيلات الأداة والأمان فوراً",
+            "حفظ إعدادات الأداة والأمان والتحديثات فوراً",
             (_, _) => SaveAppSettings(),
-            155));
+            160));
 
-        layout.Controls.Add(optionsGroup, 0, 0);
-        layout.Controls.Add(noteLabel, 0, 1);
-        layout.Controls.Add(footer, 0, 2);
-        tab.Controls.Add(layout);
+        layout.Controls.Add(optionsGroup, 0, 1);
+        layout.Controls.Add(intervalGroup, 0, 2);
+        layout.Controls.Add(noteLabel, 0, 3);
+        layout.Controls.Add(footer, 0, 4);
+        Controls.Add(layout);
 
-        return optionsList;
-    }
-
-    private void BuildBackupTab(Panel tab)
-    {
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
-
-        var infoBox = new TextBox
-        {
-            Multiline = true,
-            ReadOnly = true,
-            Dock = DockStyle.Top,
-            Height = 115,
-            BackColor = SystemColors.Window,
-            BorderStyle = BorderStyle.FixedSingle,
-            AccessibleName = "شرح النسخ الاحتياطي للإعدادات",
-            Text =
-                "يمكنك حفظ نسخة احتياطية كاملة في ملف JSON تشمل:" + Environment.NewLine +
-                "• إعدادات الأداة والأمان." + Environment.NewLine +
-                "• جميع المهام التلقائية والمجدولة." + Environment.NewLine +
-                "• قوائم الاستثناءات المخصصة للتخزين والرام." + Environment.NewLine +
-                "وعند استعادة ملف محفوظ، تتم مزامنة المهام المجدولة مع ويندوز تلقائياً."
-        };
-
-        var buttonsBar = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.RightToLeft,
-            WrapContents = false,
-            Padding = new Padding(0, 8, 0, 0)
-        };
-        buttonsBar.Controls.Add(NvdaHelper.CreateAccessibleButton(
-            "حفظ نسخة احتياطية...",
-            "حفظ نسخة احتياطية من إعدادات الأداة والمهام وقوائم الاستثناءات في ملف",
-            (_, _) => ExportSettings(),
-            180));
-        buttonsBar.Controls.Add(NvdaHelper.CreateAccessibleButton(
-            "استعادة نسخة احتياطية...",
-            "استعادة إعدادات الأداة والمهام المجدولة من ملف محفوظ سابقاً",
-            async (_, _) => await ImportSettingsAsync(),
-            190));
-
-        layout.Controls.Add(infoBox, 0, 0);
-        layout.Controls.Add(buttonsBar, 0, 1);
-        tab.Controls.Add(layout);
+        LoadSettingsIntoControls();
     }
 
     public void LoadSettingsIntoControls()
     {
-        _appOptionsList.SetItemChecked(0, _settings.CreateRestorePointBeforeChanges);
-        _appOptionsList.SetItemChecked(1, _settings.DeletePersonalFilesToRecycleBin);
-        _appOptionsList.SetItemChecked(2, _settings.CheckForUpdatesOnStartup);
+        _isLoading = true;
+        try
+        {
+            _appOptionsList.SetItemChecked(0, _settings.CreateRestorePointBeforeChanges);
+            _appOptionsList.SetItemChecked(1, _settings.DeletePersonalFilesToRecycleBin);
+            _appOptionsList.SetItemChecked(2, _settings.CheckForUpdatesOnStartup);
+            _appOptionsList.SetItemChecked(3, _settings.CheckForUpdatesOnStartup && _settings.AutoInstallUpdatesInBackground);
+
+            int intervalIdx = Array.FindIndex(UpdateIntervalChoices, c => c.Hours == _settings.UpdateCheckIntervalHours);
+            _updateIntervalCombo.SelectedIndex = intervalIdx >= 0 ? intervalIdx : 1; // الافتراضي: كل ساعة
+            UpdateAutoUpdateDependents(_settings.CheckForUpdatesOnStartup);
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private void UpdateAutoUpdateDependents(bool autoCheckEnabled)
+    {
+        _updateIntervalCombo.Enabled = autoCheckEnabled;
+        if (!autoCheckEnabled && _appOptionsList.GetItemChecked(3))
+        {
+            _isLoading = true;
+            try
+            {
+                _appOptionsList.SetItemChecked(3, false);
+            }
+            finally
+            {
+                _isLoading = false;
+            }
+        }
     }
 
     private void SaveAppSettings()
     {
+        bool checkEnabled = _appOptionsList.GetItemChecked(2);
+        bool autoInstall = checkEnabled && _appOptionsList.GetItemChecked(3);
+        int selectedIdx = Math.Clamp(_updateIntervalCombo.SelectedIndex, 0, UpdateIntervalChoices.Length - 1);
+
         _settings.CreateRestorePointBeforeChanges = _appOptionsList.GetItemChecked(0);
         _settings.DeletePersonalFilesToRecycleBin = _appOptionsList.GetItemChecked(1);
-        _settings.CheckForUpdatesOnStartup = _appOptionsList.GetItemChecked(2);
+        _settings.CheckForUpdatesOnStartup = checkEnabled;
+        _settings.AutoInstallUpdatesInBackground = autoInstall;
+        _settings.UpdateCheckIntervalHours = UpdateIntervalChoices[selectedIdx].Hours;
 
         _settingsStore.Save(_settings);
-        _onSettingsReplaced?.Invoke(_settings);
+        _onSettingsSaved?.Invoke(_settings);
 
-        _logger.Append("الإعدادات", "حفظ إعدادات الأداة", true, "تم حفظ تفضيلات الأداة والأمان.");
+        _logger.Append("الإعدادات", "حفظ إعدادات الأداة", true, "تم حفظ تفضيلات الأداة والأمان والتحديثات.");
         _statusCallback("تم حفظ إعدادات الأداة بنجاح.", false);
-    }
-
-    private void ExportSettings()
-    {
-        using var dlg = new SaveFileDialog
-        {
-            Title = "حفظ نسخة احتياطية لإعدادات أداة صيانة النظام",
-            Filter = "ملف نسخة احتياطية للإعدادات (*.json)|*.json",
-            FileName = $"WinSystemCare-Backup-{DateTime.Now:yyyy-MM-dd}.json"
-        };
-
-        if (dlg.ShowDialog(this) != DialogResult.OK)
-            return;
-
-        try
-        {
-            _settingsStore.ExportToFile(_settings, dlg.FileName);
-            _logger.Append("الإعدادات", "حفظ نسخة احتياطية", true, $"تم الحفظ في: {dlg.FileName}");
-            _statusCallback("تم حفظ نسخة احتياطية من جميع الإعدادات والمهام المجدولة وقوائم الاستثناءات بنجاح.", false);
-        }
-        catch (Exception ex)
-        {
-            _statusCallback($"تعذر حفظ النسخة الاحتياطية: {ex.Message}", true);
-        }
-    }
-
-    private async Task ImportSettingsAsync()
-    {
-        using var dlg = new OpenFileDialog
-        {
-            Title = "استعادة نسخة احتياطية لإعدادات أداة صيانة النظام",
-            Filter = "ملف نسخة احتياطية للإعدادات (*.json)|*.json"
-        };
-
-        if (dlg.ShowDialog(this) != DialogResult.OK)
-            return;
-
-        if (!SafetyConfirmDialog.Confirm(this, "تأكيد استيراد الإعدادات",
-            "سيتم استبدال الإعدادات الحالية والمهام المجدولة وقوائم الاستثناءات بمحتويات الملف المختار. هل تريد المتابعة؟",
-            "نعم، استيراد الإعدادات"))
-            return;
-
-        try
-        {
-            var imported = _settingsStore.ImportFromFile(dlg.FileName);
-            var previousRules = _settings.ScheduledRules.ToList();
-
-            _settings.MigratedToUnifiedRulesV2 = imported.MigratedToUnifiedRulesV2;
-            _settings.CreateRestorePointBeforeChanges = imported.CreateRestorePointBeforeChanges;
-            _settings.DeletePersonalFilesToRecycleBin = imported.DeletePersonalFilesToRecycleBin;
-            _settings.CheckForUpdatesOnStartup = imported.CheckForUpdatesOnStartup;
-            _settings.CustomDellCctkPath = imported.CustomDellCctkPath;
-
-            _settings.ExcludedStorageFolders.Clear();
-            _settings.ExcludedStorageFolders.AddRange(imported.ExcludedStorageFolders);
-            _settings.ExcludedRamProcesses.Clear();
-            _settings.ExcludedRamProcesses.AddRange(imported.ExcludedRamProcesses);
-            _settings.ScheduledRules.Clear();
-            _settings.ScheduledRules.AddRange(imported.ScheduledRules);
-            _settings.ServiceBackups.Clear();
-            _settings.ServiceBackups.AddRange(imported.ServiceBackups);
-            _settings.DisabledStartupBackups.Clear();
-            _settings.DisabledStartupBackups.AddRange(imported.DisabledStartupBackups);
-            _settings.RollbackJournal.Clear();
-            _settings.RollbackJournal.AddRange(imported.RollbackJournal);
-
-            _settingsStore.Save(_settings);
-
-            var exePath = Environment.ProcessPath ?? Application.ExecutablePath;
-            var importedIds = _settings.ScheduledRules
-                .Select(r => r.Id)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-            foreach (var oldRule in previousRules)
-            {
-                if (!importedIds.Contains(oldRule.Id))
-                {
-                    await _schedulerService.RemoveRuleFromWindowsAsync(oldRule);
-                }
-            }
-
-            foreach (var rule in _settings.ScheduledRules)
-            {
-                await _schedulerService.SyncRuleToWindowsAsync(rule, exePath, _settingsStore.DataDirectory);
-            }
-
-            await _schedulerService.SyncBackgroundTrayAutoStartAsync(_settings, exePath);
-
-            LoadSettingsIntoControls();
-            _onSettingsReplaced?.Invoke(_settings);
-
-            _logger.Append("الإعدادات", "استيراد الإعدادات", true, $"تم الاستيراد ومزامنة المهام المجدولة من: {dlg.FileName}");
-            _statusCallback("تم استيراد الإعدادات ومزامنة المهام المجدولة بنجاح.", false);
-        }
-        catch (Exception ex)
-        {
-            _statusCallback($"تعذر استيراد ملف الإعدادات: {ex.Message}", true);
-        }
     }
 }

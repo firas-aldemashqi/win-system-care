@@ -541,7 +541,7 @@ public sealed class UpdateService
     /// <summary>
     /// يرقّي النسخة المثبّتة رسمياً عبر مثبّت Inno Setup مباشرة وبشكل صامت ونظيف دون أي سكربت مؤقت.
     /// </summary>
-    public static OperationOutcome LaunchInstallerUpgrade(string downloadedSetupPath)
+    public static OperationOutcome LaunchInstallerUpgrade(string downloadedSetupPath, bool launchMinimized = false)
     {
         if (!OperatingSystem.IsWindows())
             return new OperationOutcome { Success = false, MessageAr = "التحديث التلقائي المباشر متاح على نظام ويندوز فقط." };
@@ -560,7 +560,7 @@ public sealed class UpdateService
             psi.ArgumentList.Add("/SUPPRESSMSGBOXES");
             psi.ArgumentList.Add("/NORESTART");
             psi.ArgumentList.Add("/CLOSEAPPLICATIONS");
-            psi.ArgumentList.Add("/LAUNCHAFTER");
+            psi.ArgumentList.Add(launchMinimized ? "/LAUNCHMINIMIZED" : "/LAUNCHAFTER");
 
             Process.Start(psi);
 

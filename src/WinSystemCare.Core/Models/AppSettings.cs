@@ -22,8 +22,11 @@ public sealed class AppSettings
     public bool GlobalRamHotkeyShift { get; set; } = false;
     public string GlobalRamHotkeyKey { get; set; } = "M";
 
-    // البحث التلقائي عن التحديثات عند كل تشغيل للأداة
+    // البحث التلقائي والتثبيت التلقائي للتحديثات
     public bool CheckForUpdatesOnStartup { get; set; } = true;
+    public bool AutoInstallUpdatesInBackground { get; set; } = false;
+    public int UpdateCheckIntervalHours { get; set; } = 1;
+    public string PendingAutoUpdateCompletedVersion { get; set; } = string.Empty;
 
     // قوائم الاستثناءات المخصصة للمستخدم
     public List<string> ExcludedStorageFolders { get; set; } = [];
