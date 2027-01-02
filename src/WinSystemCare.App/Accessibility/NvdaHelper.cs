@@ -60,11 +60,11 @@ public static class NvdaHelper
 
     public static Button CreateAccessibleButton(string text, string description, EventHandler onClick, int width = 165)
     {
+        _ = description;
         var btn = new Button
         {
             Text = text,
             AccessibleName = text,
-            AccessibleDescription = description,
             AutoSize = false,
             Width = width,
             Height = 34,

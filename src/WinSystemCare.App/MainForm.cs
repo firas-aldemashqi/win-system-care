@@ -65,6 +65,7 @@ public sealed class MainForm : Form
     private IntPtr _registeredHotkeysHandle = IntPtr.Zero;
 
     private bool _allowRealClose;
+    private bool _isHiddenInBackground;
     private int _activeSectionIndex = -1;
     private bool _isBackgroundUpdateInProgress;
     private string _lastNotifiedUpdateTag = string.Empty;
@@ -378,6 +379,7 @@ public sealed class MainForm : Form
             {
                 if (HasAnyBackgroundWork())
                 {
+                    _isHiddenInBackground = true;
                     WindowState = FormWindowState.Minimized;
                     Hide();
                 }
@@ -448,6 +450,21 @@ public sealed class MainForm : Form
 
         FormClosing += (_, e) =>
         {
+            if (!_allowRealClose && e.CloseReason == CloseReason.UserClosing)
+            {
+                if (_dellBiosPanel != null && _dellBiosPanel.HasUnsavedChanges && !_dellBiosPanel.ConfirmLeaveIfUnsaved(this))
+                {
+                    e.Cancel = true;
+                    return;
+                }
+
+                if (_driversPanel.IsBusy && !_driversPanel.ConfirmCloseIfBusy(this))
+                {
+                    e.Cancel = true;
+                    return;
+                }
+            }
+
             // إذا كان هناك تحديث تلقائي جاهز بانتظار إغلاق المستخدم للنافذة، نطبّقه الآن بهدوء
             if (!_allowRealClose &&
                 e.CloseReason == CloseReason.UserClosing &&
@@ -461,34 +478,14 @@ public sealed class MainForm : Form
                 _allowRealClose = true;
             }
 
-            // تبقى في صينية النظام عند الإغلاق فقط إذا كانت هناك مهام مجدولة مفعّلة أو ميزات خلفية نشطة
+            // عند إغلاق النافذة مع وجود مهام مجدولة أو ميزات خلفية نشطة:
+            // نُغلق الواجهة بصمت دون أي إشعار تصغير، وتبقى العملية في الخلفية لخدمة المهام والميزات فقط
             if (!_allowRealClose && e.CloseReason == CloseReason.UserClosing && HasAnyBackgroundWork())
             {
                 e.Cancel = true;
+                _isHiddenInBackground = true;
                 Hide();
                 RebuildTrayIconState();
-                if (!_settings.TrayMinimizeHintShown)
-                {
-                    _settings.TrayMinimizeHintShown = true;
-                    _settingsStore.Save(_settings);
-                    _trayIcon.ShowBalloonTip(
-                        2500,
-                        "أداة صيانة النظام — صينية النظام",
-                        "تستمر المهام المجدولة والميزات النشطة بالعمل عبر صينية النظام؛ اضغط الزر الأيمن على الأيقونة لفتح الأداة أو التحكم بها.",
-                        ToolTipIcon.Info);
-                }
-                return;
-            }
-
-            if (_dellBiosPanel != null && _dellBiosPanel.HasUnsavedChanges && !_dellBiosPanel.ConfirmLeaveIfUnsaved(this))
-            {
-                e.Cancel = true;
-                return;
-            }
-
-            if (_driversPanel.IsBusy && !_driversPanel.ConfirmCloseIfBusy(this))
-            {
-                e.Cancel = true;
                 return;
             }
 
@@ -1406,16 +1403,40 @@ public sealed class MainForm : Form
             Update();
     }
 
+    private void ResetWindowToFreshState()
+    {
+        foreach (var section in _sections)
+        {
+            if (section is INavigableSection nav)
+            {
+                nav.ResetToHub();
+            }
+        }
+
+        _navList.SelectedIndex = 0;
+        ShowSection(0, moveFocusToContent: false, announce: false);
+        _navList.Focus();
+    }
+
     private void RestoreFromTray()
     {
+        bool wasClosedToBackground = _isHiddenInBackground || !Visible;
+        _isHiddenInBackground = false;
+
         Show();
         WindowState = FormWindowState.Normal;
         Activate();
+
+        if (wasClosedToBackground)
+        {
+            ResetWindowToFreshState();
+        }
     }
 
     /// <summary>
-    /// تُستدعى عند محاولة المستخدم فتح الأداة مرة أخرى بينما توجد نسخة شغالة بالفعل
-    /// (سواء كانت ظاهرة أو مصغّرة في صينية النظام)، لإحضار النافذة الحالية دون تكرار الأداة.
+    /// تُستدعى عند فتح الأداة مرة أخرى بينما العملية الخلفية شغالة بالفعل:
+    /// - إذا كان المستخدم قد أغلق النافذة (العملية في الخلفية لخدمة المهام والميزات فقط): تُفتح النافذة من جديد بحالة جديدة تماماً.
+    /// - إذا كانت النافذة مفتوحة أو مصغّرة في شريط المهام: تُحضر النافذة الحالية كما هي دون فقدان موضعها.
     /// </summary>
     public void ActivateFromAnotherInstance(string? driverBackupFilePath = null, string? scheduledTasksFilePath = null)
     {
@@ -1426,6 +1447,9 @@ public sealed class MainForm : Form
         {
             if (IsDisposed)
                 return;
+
+            bool wasClosedToBackground = _isHiddenInBackground || !Visible;
+            _isHiddenInBackground = false;
 
             if (!Visible)
                 Show();
@@ -1451,6 +1475,10 @@ public sealed class MainForm : Form
                 _navList.SelectedIndex = _schedulerSectionIndex;
                 ShowSection(_schedulerSectionIndex, moveFocusToContent: true, announce: false);
                 _ = _schedulerPanel.ImportTasksFromFileAsync(scheduledTasksFilePath, requireConfirmation: true);
+            }
+            else if (wasClosedToBackground)
+            {
+                ResetWindowToFreshState();
             }
             else
             {

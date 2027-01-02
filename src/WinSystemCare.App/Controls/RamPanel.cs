@@ -240,10 +240,10 @@ public sealed class RamPanel : UserControl, INavigableSection
         };
 
         var backBtn = NvdaHelper.CreateAccessibleButton(
-            "رجوع إلى الرام (Escape)",
+            "رجوع إلى الرام",
             "العودة إلى الصفحة الرئيسية لقسم الرام",
             (_, _) => TryGoBack(),
-            195);
+            165);
 
         var title = NvdaHelper.CreateHeading(titleAr);
         title.Margin = new Padding(12, 6, 4, 0);

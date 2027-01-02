@@ -307,7 +307,7 @@ public sealed class BloatwarePanel : UserControl, INavigableSection
         list.ContextMenuStrip = svcMenu;
 
         var bottom = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
-        var btnDisable = NvdaHelper.CreateAccessibleButton("تعطيل الخدمة (مع نسخ احتياطي)", "إيقاف وتعطيل الخدمة مع حفظ حالتها الأصلية", async (_, _) => await ChangeSelectedServiceAsync("disabled"), 220);
+        var btnDisable = NvdaHelper.CreateAccessibleButton("تعطيل الخدمة", "إيقاف وتعطيل الخدمة مع حفظ حالتها الأصلية", async (_, _) => await ChangeSelectedServiceAsync("disabled"), 155);
         var btnManual = NvdaHelper.CreateAccessibleButton("تحويل إلى يدوي", "تحويل الخدمة إلى بدء تشغيل يدوي", async (_, _) => await ChangeSelectedServiceAsync("manual"), 145);
         var btnRestore = NvdaHelper.CreateAccessibleButton("استعادة الحالة الأصلية", "استعادة نمط تشغيل الخدمة من النسخة الاحتياطية", async (_, _) => await RestoreSelectedServiceAsync(), 175);
         btnDisable.Enabled = false;
