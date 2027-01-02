@@ -99,7 +99,7 @@ Filename: "{app}\WinSystemCare.exe"; Flags: nowait skipifnotsilent; Check: Shoul
 
 [UninstallRun]
 ; تنظيف جميع مهام المجدول التلقائي ومجلد \WinSystemCare الفارغ من Windows Task Scheduler عند إلغاء التثبيت
-Filename: "powershell.exe"; Parameters: "-NoProfile -NonInteractive -Command ""Get-ScheduledTask -TaskPath '\WinSystemCare\' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false -ErrorAction SilentlyContinue; try { $svc = New-Object -ComObject Schedule.Service; $svc.Connect(); $svc.GetFolder('\').DeleteFolder('WinSystemCare', 0) } catch {}"""; Flags: runhidden; RunOnceId: "RemoveWinSystemCareTasks"
+Filename: "powershell.exe"; Parameters: "-NoProfile -NonInteractive -Command ""Get-ScheduledTask -TaskPath '\WinSystemCare\' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false -ErrorAction SilentlyContinue; try {{ $svc = New-Object -ComObject Schedule.Service; $svc.Connect(); $svc.GetFolder('\').DeleteFolder('WinSystemCare', 0) } catch {{}"""; Flags: runhidden; RunOnceId: "RemoveWinSystemCareTasks"
 
 [Code]
 function ShouldLaunchAfterSilentUpgrade: Boolean;
