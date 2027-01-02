@@ -91,6 +91,16 @@ Root: HKLM; Subkey: "Software\Classes\WinSystemCare.DriverBackup\shell\open"; Va
 Root: HKLM; Subkey: "Software\Classes\WinSystemCare.DriverBackup\shell\open"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\WinSystemCare.exe,0"
 Root: HKLM; Subkey: "Software\Classes\WinSystemCare.DriverBackup\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\WinSystemCare.exe"" ""%1"""
 
+; ربط امتداد ملفات المهام المجدولة (.wsctasks) بمستكشف الملفات وقائمة الزر الأيمن / زر التطبيقات مع إزالة نظيفة كاملة عند إلغاء التثبيت
+Root: HKLM; Subkey: "Software\Classes\.wsctasks"; ValueType: string; ValueName: ""; ValueData: "WinSystemCare.ScheduledTasks"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKLM; Subkey: "Software\Classes\.wsctasks\OpenWithProgids"; ValueType: string; ValueName: "WinSystemCare.ScheduledTasks"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKLM; Subkey: "Software\Classes\WinSystemCare.ScheduledTasks"; ValueType: string; ValueName: ""; ValueData: "ملف مهام مجدولة لأداة صيانة النظام"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "Software\Classes\WinSystemCare.ScheduledTasks\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\WinSystemCare.exe,0"
+Root: HKLM; Subkey: "Software\Classes\WinSystemCare.ScheduledTasks\shell"; ValueType: string; ValueName: ""; ValueData: "open"
+Root: HKLM; Subkey: "Software\Classes\WinSystemCare.ScheduledTasks\shell\open"; ValueType: string; ValueName: ""; ValueData: "استيراد المهام عبر أداة صيانة النظام"
+Root: HKLM; Subkey: "Software\Classes\WinSystemCare.ScheduledTasks\shell\open"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\WinSystemCare.exe,0"
+Root: HKLM; Subkey: "Software\Classes\WinSystemCare.ScheduledTasks\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\WinSystemCare.exe"" ""%1"""
+
 [Icons]
 Name: "{group}\أداة صيانة النظام"; Filename: "{app}\WinSystemCare.exe"
 Name: "{group}\إلغاء تثبيت أداة صيانة النظام"; Filename: "{uninstallexe}"

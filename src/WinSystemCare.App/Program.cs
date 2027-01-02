@@ -28,6 +28,11 @@ internal static class Program
             a.EndsWith(DriverBackupCrypto.FileExtension, StringComparison.OrdinalIgnoreCase) &&
             File.Exists(a));
 
+        string? initialScheduledTasksFile = args.FirstOrDefault(a =>
+            !a.StartsWith('-') &&
+            a.EndsWith(WinSystemCare.Core.Models.ScheduledTaskRule.ExportFileExtension, StringComparison.OrdinalIgnoreCase) &&
+            File.Exists(a));
+
         try
         {
             var settingsStore = new SettingsStore(customDataDir);
@@ -101,7 +106,8 @@ internal static class Program
             }
 
             bool startMinimized = args.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase)) &&
-                                  string.IsNullOrWhiteSpace(initialDriverBackupFile);
+                                  string.IsNullOrWhiteSpace(initialDriverBackupFile) &&
+                                  string.IsNullOrWhiteSpace(initialScheduledTasksFile);
 
             // حماية النسخة الوحيدة (Single-Instance): منع تشغيل الأداة وتكرار أيقونتها في صينية النظام أكثر من مرة
             using var singleInstance = isSelfTestUi ? null : new SingleInstanceCoordinator();
@@ -110,9 +116,14 @@ internal static class Program
                 // إذا كان التشغيل بوضع التصغير التلقائي مع بدء ويندوز والأداة تعمل أصلاً، نخرج بصمت دون إزعاج
                 if (!startMinimized)
                 {
-                    var command = !string.IsNullOrWhiteSpace(initialDriverBackupFile)
-                        ? new SingleInstanceCommand(SingleInstanceCommandKind.OpenDriverBackup, initialDriverBackupFile)
-                        : new SingleInstanceCommand(SingleInstanceCommandKind.Activate);
+                    SingleInstanceCommand command;
+                    if (!string.IsNullOrWhiteSpace(initialDriverBackupFile))
+                        command = new SingleInstanceCommand(SingleInstanceCommandKind.OpenDriverBackup, initialDriverBackupFile);
+                    else if (!string.IsNullOrWhiteSpace(initialScheduledTasksFile))
+                        command = new SingleInstanceCommand(SingleInstanceCommandKind.ImportScheduledTasks, initialScheduledTasksFile);
+                    else
+                        command = new SingleInstanceCommand(SingleInstanceCommandKind.Activate);
+
                     singleInstance.NotifyPrimaryInstance(command);
                 }
 
@@ -159,7 +170,8 @@ internal static class Program
                 driverManagementService,
                 startMinimized,
                 settingsLoadResult.HasError ? settingsLoadResult.WarningMessageAr : null,
-                initialDriverBackupFile);
+                initialDriverBackupFile,
+                initialScheduledTasksFile);
 
             if (isSelfTestUi)
             {
@@ -172,7 +184,8 @@ internal static class Program
                 mainForm.Load += (_, _) => singleInstance.StartListening(cmd =>
                 {
                     mainForm.ActivateFromAnotherInstance(
-                        cmd.Kind == SingleInstanceCommandKind.OpenDriverBackup ? cmd.FilePath : null);
+                        driverBackupFilePath: cmd.Kind == SingleInstanceCommandKind.OpenDriverBackup ? cmd.FilePath : null,
+                        scheduledTasksFilePath: cmd.Kind == SingleInstanceCommandKind.ImportScheduledTasks ? cmd.FilePath : null);
                 });
             }
 

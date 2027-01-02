@@ -32,8 +32,17 @@ public enum ScheduledActionFlags
     FlushDns = 1 << 7
 }
 
+public sealed class ScheduledTasksExportPackage
+{
+    public int FormatVersion { get; set; } = 1;
+    public DateTime ExportedAtUtc { get; set; } = DateTime.UtcNow;
+    public List<ScheduledTaskRule> Tasks { get; set; } = [];
+}
+
 public sealed class ScheduledTaskRule
 {
+    public const string ExportFileExtension = ".wsctasks";
+
     /// <summary>
     /// العمليات المرتبطة بجلسة المستخدم الحالي والتي لا يمكن تنفيذها بشكل موثوق قبل تسجيل الدخول (مثل متصفحات المستخدم وسلة محذوفاته).
     /// </summary>

@@ -7,7 +7,8 @@ namespace WinSystemCare.Core.Services;
 public enum SingleInstanceCommandKind
 {
     Activate,
-    OpenDriverBackup
+    OpenDriverBackup,
+    ImportScheduledTasks
 }
 
 public sealed record SingleInstanceCommand(SingleInstanceCommandKind Kind, string? FilePath = null);
@@ -16,13 +17,14 @@ public sealed record SingleInstanceCommand(SingleInstanceCommandKind Kind, strin
 /// منسّق النسخة الوحيدة (Single-Instance) لأداة صيانة النظام:
 /// يمنع تشغيل أكثر من نسخة في صينية النظام في نفس الوقت، وعند محاولة تشغيل نسخة ثانية
 /// يقوم بتمرير أمر «إحضار النافذة» أو «فتح ملف نسخة احتياطية للتعريفات (.wscdrv)»
-/// إلى النسخة الشغالة فعلياً عبر Named Pipe محلي ثم يُغلق النسخة الجديدة فوراً.
+/// أو «استيراد ملف مهام مجدولة (.wsctasks)» إلى النسخة الشغالة فعلياً عبر Named Pipe محلي ثم يُغلق النسخة الجديدة فوراً.
 /// </summary>
 public sealed class SingleInstanceCoordinator : IDisposable
 {
     private const string DefaultKeyPrefix = "WinSystemCare_SingleInstance_v1";
     private const string ActivatePayload = "ACTIVATE";
     private const string OpenDriverBackupPrefix = "OPEN_DRIVER_BACKUP|";
+    private const string ImportScheduledTasksPrefix = "IMPORT_TASKS|";
 
     private readonly string _mutexName;
     private readonly string _pipeName;
@@ -200,6 +202,12 @@ public sealed class SingleInstanceCoordinator : IDisposable
             return OpenDriverBackupPrefix + cleanPath;
         }
 
+        if (command.Kind == SingleInstanceCommandKind.ImportScheduledTasks && !string.IsNullOrWhiteSpace(command.FilePath))
+        {
+            var cleanPath = command.FilePath.Replace("\r", string.Empty).Replace("\n", string.Empty).Trim();
+            return ImportScheduledTasksPrefix + cleanPath;
+        }
+
         return ActivatePayload;
     }
 
@@ -217,6 +225,15 @@ public sealed class SingleInstanceCoordinator : IDisposable
             var path = trimmed[OpenDriverBackupPrefix.Length..].Trim();
             if (!string.IsNullOrWhiteSpace(path))
                 return new SingleInstanceCommand(SingleInstanceCommandKind.OpenDriverBackup, path);
+
+            return new SingleInstanceCommand(SingleInstanceCommandKind.Activate);
+        }
+
+        if (trimmed.StartsWith(ImportScheduledTasksPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            var path = trimmed[ImportScheduledTasksPrefix.Length..].Trim();
+            if (!string.IsNullOrWhiteSpace(path))
+                return new SingleInstanceCommand(SingleInstanceCommandKind.ImportScheduledTasks, path);
 
             return new SingleInstanceCommand(SingleInstanceCommandKind.Activate);
         }

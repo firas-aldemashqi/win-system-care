@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using WinSystemCare.Core.Models;
 
 namespace WinSystemCare.Core.Services;
@@ -427,6 +428,61 @@ public sealed class SchedulerService
                 TechnicalDetails = ex.Message
             };
         }
+    }
+
+    private static readonly JsonSerializerOptions TasksExportJsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNameCaseInsensitive = true
+    };
+
+    /// <summary>
+    /// يصدّر مهمة أو عدة مهام مجدولة إلى ملف بامتداد .wsctasks حصراً.
+    /// </summary>
+    public static void ExportRulesToFile(IEnumerable<ScheduledTaskRule> rules, string targetFilePath)
+    {
+        var list = rules.ToList();
+        if (list.Count == 0)
+            throw new InvalidOperationException("لا توجد مهام محددة لتصديرها.");
+
+        var normalizedPath = targetFilePath.EndsWith(ScheduledTaskRule.ExportFileExtension, StringComparison.OrdinalIgnoreCase)
+            ? targetFilePath
+            : targetFilePath + ScheduledTaskRule.ExportFileExtension;
+
+        var dir = Path.GetDirectoryName(normalizedPath);
+        if (!string.IsNullOrWhiteSpace(dir))
+            Directory.CreateDirectory(dir);
+
+        var package = new ScheduledTasksExportPackage
+        {
+            FormatVersion = 1,
+            ExportedAtUtc = DateTime.UtcNow,
+            Tasks = list
+        };
+
+        var json = JsonSerializer.Serialize(package, TasksExportJsonOptions);
+        File.WriteAllText(normalizedPath, json, Encoding.UTF8);
+    }
+
+    /// <summary>
+    /// يستورد المهام المجدولة من ملف بامتداد .wsctasks حصراً مع التحقق من سلامة البنية.
+    /// </summary>
+    public static List<ScheduledTaskRule> ImportRulesFromFile(string sourceFilePath)
+    {
+        if (string.IsNullOrWhiteSpace(sourceFilePath) || !File.Exists(sourceFilePath))
+            throw new FileNotFoundException("ملف المهام المجدولة غير موجود.", sourceFilePath);
+
+        if (!sourceFilePath.EndsWith(ScheduledTaskRule.ExportFileExtension, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"صيغة الملف غير مدعومة؛ يجب اختيار ملف بامتداد {ScheduledTaskRule.ExportFileExtension} فقط.");
+
+        var json = File.ReadAllText(sourceFilePath, Encoding.UTF8);
+        var package = JsonSerializer.Deserialize<ScheduledTasksExportPackage>(json, TasksExportJsonOptions);
+        if (package == null || package.Tasks.Count == 0)
+            throw new InvalidDataException("ملف المهام المجدولة فارغ أو غير صالح.");
+
+        return package.Tasks
+            .Where(t => !string.IsNullOrWhiteSpace(t.Name) && t.Actions != ScheduledActionFlags.None)
+            .ToList();
     }
 
     private static void SelectCategories(List<StorageCategoryItem> categories, params StorageCategoryId[] ids)

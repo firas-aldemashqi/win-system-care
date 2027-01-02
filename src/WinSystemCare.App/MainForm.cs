@@ -85,7 +85,8 @@ public sealed class MainForm : Form
         DriverManagementService driverManagementService,
         bool startMinimized = false,
         string? startupSettingsWarningAr = null,
-        string? initialDriverBackupFile = null)
+        string? initialDriverBackupFile = null,
+        string? initialScheduledTasksFile = null)
     {
         _settingsStore = settingsStore;
         _settings = settings;
@@ -335,6 +336,12 @@ public sealed class MainForm : Form
                 ShowSection(driversSectionIdx, moveFocusToContent: true, announce: false);
                 await _driversPanel.OpenRestoreFromFileAsync(initialDriverBackupFile);
             }
+            else if (!string.IsNullOrWhiteSpace(initialScheduledTasksFile) && File.Exists(initialScheduledTasksFile))
+            {
+                _navList.SelectedIndex = _schedulerSectionIndex;
+                ShowSection(_schedulerSectionIndex, moveFocusToContent: true, announce: false);
+                await _schedulerPanel.ImportTasksFromFileAsync(initialScheduledTasksFile, requireConfirmation: true);
+            }
             else
             {
                 _navList.SelectedIndex = 0;
@@ -346,7 +353,9 @@ public sealed class MainForm : Form
             SyncRuleGlobalHotkeys();
             RebuildTrayIconState();
 
-            if (startMinimized && string.IsNullOrWhiteSpace(initialDriverBackupFile))
+            if (startMinimized &&
+                string.IsNullOrWhiteSpace(initialDriverBackupFile) &&
+                string.IsNullOrWhiteSpace(initialScheduledTasksFile))
             {
                 if (HasAnyEnabledScheduledRule())
                 {
@@ -436,6 +445,9 @@ public sealed class MainForm : Form
             _trayIcon.Visible = false;
             _trayIcon.Dispose();
             _trayMenu.Dispose();
+
+            // تنظيف التخزين المؤقت الخاص بالأداة داخل %TEMP% تلقائياً عند الخروج النهائي (دون مساس بإعدادات المستخدم)
+            UpdateService.CleanupAllAppTempCache();
         };
     }
 
@@ -1071,7 +1083,7 @@ public sealed class MainForm : Form
     /// تُستدعى عند محاولة المستخدم فتح الأداة مرة أخرى بينما توجد نسخة شغالة بالفعل
     /// (سواء كانت ظاهرة أو مصغّرة في صينية النظام)، لإحضار النافذة الحالية دون تكرار الأداة.
     /// </summary>
-    public void ActivateFromAnotherInstance(string? driverBackupFilePath = null)
+    public void ActivateFromAnotherInstance(string? driverBackupFilePath = null, string? scheduledTasksFilePath = null)
     {
         if (IsDisposed || !IsHandleCreated)
             return;
@@ -1099,6 +1111,12 @@ public sealed class MainForm : Form
                 _navList.SelectedIndex = driversSectionIdx;
                 ShowSection(driversSectionIdx, moveFocusToContent: true, announce: false);
                 _ = _driversPanel.OpenRestoreFromFileAsync(driverBackupFilePath);
+            }
+            else if (!string.IsNullOrWhiteSpace(scheduledTasksFilePath) && File.Exists(scheduledTasksFilePath))
+            {
+                _navList.SelectedIndex = _schedulerSectionIndex;
+                ShowSection(_schedulerSectionIndex, moveFocusToContent: true, announce: false);
+                _ = _schedulerPanel.ImportTasksFromFileAsync(scheduledTasksFilePath, requireConfirmation: true);
             }
             else
             {

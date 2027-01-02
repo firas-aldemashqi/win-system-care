@@ -142,4 +142,80 @@ public class UnifiedSchedulerV2Tests
             try { Directory.Delete(tempDir, recursive: true); } catch { }
         }
     }
+
+    [Fact]
+    public void ExportAndImportRules_StrictlyUsesWscTasksExtension_AndRejectsJson()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"wsc_tasks_ext_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var exportPath = Path.Combine(tempDir, "my-tasks.wsctasks");
+            var rules = new List<ScheduledTaskRule>
+            {
+                new() { Name = "مهمة يومية", Frequency = ScheduleFrequency.Daily, Hour = 22, Minute = 30, RunAsSystem = true },
+                new() { Name = "اختصار رام", Frequency = ScheduleFrequency.OnGlobalHotkey, HotkeyKey = "R", Actions = ScheduledActionFlags.OptimizeRamLight }
+            };
+
+            SchedulerService.ExportRulesToFile(rules, exportPath);
+            Assert.True(File.Exists(exportPath));
+
+            var imported = SchedulerService.ImportRulesFromFile(exportPath);
+            Assert.Equal(2, imported.Count);
+            Assert.Equal("مهمة يومية", imported[0].Name);
+            Assert.True(imported[0].RunAsSystem);
+            Assert.Equal(ScheduleFrequency.OnGlobalHotkey, imported[1].Frequency);
+            Assert.Equal("Ctrl+Alt+R", imported[1].GetHotkeyDisplayText());
+
+            var wrongExtPath = Path.Combine(tempDir, "my-tasks.json");
+            File.Copy(exportPath, wrongExtPath);
+            Assert.Throws<InvalidDataException>(() => SchedulerService.ImportRulesFromFile(wrongExtPath));
+
+            // التحقق من أمر IPC الخاص بـ .wsctasks
+            var payload = SingleInstanceCoordinator.SerializePayload(
+                new SingleInstanceCommand(SingleInstanceCommandKind.ImportScheduledTasks, exportPath));
+            var parsed = SingleInstanceCoordinator.ParsePayload(payload);
+            Assert.NotNull(parsed);
+            Assert.Equal(SingleInstanceCommandKind.ImportScheduledTasks, parsed!.Kind);
+            Assert.Equal(exportPath, parsed.FilePath);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void CleanupAllAppTempCache_RemovesOnlyWinSystemCareTempArtifacts()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"wsc_exit_cache_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var updExe = Path.Combine(tempDir, "WinSystemCare_Update_v2.0.3_abc.exe");
+            var drvZip = Path.Combine(tempDir, "wsc_drv_zip_123.zip");
+            var biosIni = Path.Combine(tempDir, "wsc_dell_bios_456.ini");
+            var drvDir = Path.Combine(tempDir, "wsc_drv_export_789");
+            var otherFile = Path.Combine(tempDir, "user-document.txt");
+
+            File.WriteAllText(updExe, "a");
+            File.WriteAllText(drvZip, "b");
+            File.WriteAllText(biosIni, "c");
+            Directory.CreateDirectory(drvDir);
+            File.WriteAllText(Path.Combine(drvDir, "test.inf"), "d");
+            File.WriteAllText(otherFile, "keep");
+
+            int removed = UpdateService.CleanupAllAppTempCache(tempDir);
+            Assert.Equal(4, removed);
+            Assert.False(File.Exists(updExe));
+            Assert.False(File.Exists(drvZip));
+            Assert.False(File.Exists(biosIni));
+            Assert.False(Directory.Exists(drvDir));
+            Assert.True(File.Exists(otherFile));
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
 }

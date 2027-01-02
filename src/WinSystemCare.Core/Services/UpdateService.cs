@@ -745,6 +745,83 @@ public sealed class UpdateService
         return deletedCount;
     }
 
+    /// <summary>
+    /// يحذف جميع الملفات والمجلدات المؤقتة الخاصة بأداة صيانة النظام داخل %TEMP% عند الخروج النهائي،
+    /// دون المساس بملفات المستخدم المحفوظة في %LOCALAPPDATA%\WinSystemCare.
+    /// </summary>
+    public static int CleanupAllAppTempCache(string? tempDirectory = null)
+    {
+        int deletedCount = 0;
+        var targetDir = string.IsNullOrWhiteSpace(tempDirectory) ? Path.GetTempPath() : tempDirectory;
+        if (!Directory.Exists(targetDir))
+            return 0;
+
+        string[] filePatterns =
+        [
+            "WinSystemCare_Update_*.exe",
+            "wsc_apply_update_*.cmd",
+            "wsc_drv_zip_*.zip",
+            "wsc_drv_dec_*.zip",
+            "wsc_battery_*.xml",
+            "wsc_dell_bios_*.ini"
+        ];
+
+        foreach (var pattern in filePatterns)
+        {
+            IEnumerable<string> files;
+            try
+            {
+                files = Directory.EnumerateFiles(targetDir, pattern, SearchOption.TopDirectoryOnly);
+            }
+            catch
+            {
+                continue;
+            }
+
+            foreach (var file in files)
+            {
+                try
+                {
+                    File.Delete(file);
+                    deletedCount++;
+                }
+                catch
+                {
+                    // الملف قد يكون قيد الاستخدام — نتجاهله بأمان
+                }
+            }
+        }
+
+        string[] dirPatterns = ["wsc_drv_export_*", "wsc_drv_restore_*"];
+        foreach (var pattern in dirPatterns)
+        {
+            IEnumerable<string> dirs;
+            try
+            {
+                dirs = Directory.EnumerateDirectories(targetDir, pattern, SearchOption.TopDirectoryOnly);
+            }
+            catch
+            {
+                continue;
+            }
+
+            foreach (var dir in dirs)
+            {
+                try
+                {
+                    Directory.Delete(dir, recursive: true);
+                    deletedCount++;
+                }
+                catch
+                {
+                    // المجلد قد يكون قيد الاستخدام — نتجاهله بأمان
+                }
+            }
+        }
+
+        return deletedCount;
+    }
+
     private static void TryDeleteFile(string path)
     {
         try { if (File.Exists(path)) File.Delete(path); } catch { }
