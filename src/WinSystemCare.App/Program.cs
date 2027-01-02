@@ -69,7 +69,13 @@ internal static class Program
 
                 if (!rule.IsEnabled)
                 {
-                    logger.Append("المجدول التلقائي", $"تخطي مهمة متوقفة: {rule.Name}", true, "المهمة معطلة حالياً.");
+                    logger.Append("المجدول التلقائي", $"تخطي مهمة متوقفة: {rule.Name}", true, "المهمة متوقفة حالياً.");
+                    return 0;
+                }
+
+                if (rule.IsPaused)
+                {
+                    logger.Append("المجدول التلقائي", $"تخطي مهمة معلّقة مؤقتاً: {rule.Name}", true, "المهمة معلّقة مؤقتاً ولن تعمل حتى يستأنفها المستخدم.");
                     return 0;
                 }
 

@@ -43,6 +43,9 @@ public sealed class ScheduledTaskRule
     public string Id { get; init; } = Guid.NewGuid().ToString("N")[..12];
     public string Name { get; set; } = string.Empty;
     public bool IsEnabled { get; set; } = true;
+    public bool IsPaused { get; set; } = false;
+    public bool IsActiveNow => IsEnabled && !IsPaused;
+    public string GetStatusSummaryAr() => !IsEnabled ? "متوقفة" : (IsPaused ? "معلّقة مؤقتاً" : "مفعّلة");
     public ScheduledActionFlags Actions { get; set; } = ScheduledActionFlags.CleanTempFiles | ScheduledActionFlags.OptimizeRamLight;
     public ScheduleFrequency Frequency { get; set; } = ScheduleFrequency.Daily;
     public int Hour { get; set; } = 21;

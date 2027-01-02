@@ -100,4 +100,46 @@ public class UnifiedSchedulerV2Tests
         Assert.Contains("-AtLogOn", postLogonScript);
         Assert.Contains(rule.GetWindowsPostLogonTaskName(), postLogonScript);
     }
+
+    [Fact]
+    public void PausedRule_PersistsAcrossReload_AndEmitsDisableScheduledTask()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"wsc_pause_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var store = new SettingsStore(tempDir);
+            var pausedRule = new ScheduledTaskRule
+            {
+                Name = "مهمة معلقة مؤقتاً",
+                IsEnabled = true,
+                IsPaused = true,
+                Frequency = ScheduleFrequency.Daily
+            };
+
+            Assert.False(pausedRule.IsActiveNow);
+            Assert.Equal("معلّقة مؤقتاً", pausedRule.GetStatusSummaryAr());
+
+            var script = SchedulerService.BuildRegisterTaskPowerShellScript(
+                pausedRule,
+                @"C:\Program Files\WinSystemCare\WinSystemCare.exe");
+            Assert.Contains("Disable-ScheduledTask", script);
+
+            store.Save(new AppSettings
+            {
+                MigratedToUnifiedRulesV2 = true,
+                ScheduledRules = [pausedRule]
+            });
+
+            var reloaded = store.Load();
+            var loadedRule = Assert.Single(reloaded.ScheduledRules);
+            Assert.True(loadedRule.IsEnabled);
+            Assert.True(loadedRule.IsPaused);
+            Assert.False(loadedRule.IsActiveNow);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
 }

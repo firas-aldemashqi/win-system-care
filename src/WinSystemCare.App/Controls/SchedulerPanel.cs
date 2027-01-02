@@ -24,6 +24,7 @@ public sealed class SchedulerPanel : UserControl, INavigableSection
     private readonly Label _rulesSummaryLabel;
     private readonly ListView _rulesList;
     private readonly Button _btnEditRule;
+    private readonly Button _btnPauseResumeRule;
     private readonly Button _btnToggleRule;
     private readonly Button _btnRunRule;
     private readonly Button _btnDeleteRule;
@@ -62,7 +63,7 @@ public sealed class SchedulerPanel : UserControl, INavigableSection
             "اختر قسماً فرعياً بالأسهم واضغط Enter أو مسافة لفتحه (Escape أو Alt+سهم يمين للرجوع).");
 
         var schedPanel = new Panel { Dock = DockStyle.Fill };
-        (_rulesSummaryLabel, _rulesList, _btnEditRule, _btnToggleRule, _btnRunRule, _btnDeleteRule) = BuildSchedulerTab(schedPanel);
+        (_rulesSummaryLabel, _rulesList, _btnEditRule, _btnPauseResumeRule, _btnToggleRule, _btnRunRule, _btnDeleteRule) = BuildSchedulerTab(schedPanel);
 
         var logPanel = new Panel { Dock = DockStyle.Fill };
         (_logSummaryLabel, _logList) = BuildLogTab(logPanel);
@@ -83,7 +84,7 @@ public sealed class SchedulerPanel : UserControl, INavigableSection
         RefreshAllViews();
     }
 
-    private (Label, ListView, Button, Button, Button, Button) BuildSchedulerTab(Panel tab)
+    private (Label, ListView, Button, Button, Button, Button, Button) BuildSchedulerTab(Panel tab)
     {
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
@@ -99,30 +100,31 @@ public sealed class SchedulerPanel : UserControl, INavigableSection
 
         var list = NvdaHelper.CreateAccessibleListView(
             "قائمة المهام التلقائية والمجدولة",
-            "اختر مهمة بالأسهم لتعديلها أو تعطيلها أو تشغيلها فوراً أو حذفها");
+            "اختر مهمة بالأسهم لتعديلها أو تعليقها أو إيقافها أو تشغيلها فوراً أو حذفها");
         list.Columns.Add("اسم المهمة", 185);
-        list.Columns.Add("الحالة", 75);
+        list.Columns.Add("الحالة", 105);
         list.Columns.Add("المشغّل / التوقيت", 215);
         list.Columns.Add("نطاق التشغيل", 170);
-        list.Columns.Add("العمليات", 230);
+        list.Columns.Add("العمليات", 220);
         list.Columns.Add("آخر تنفيذ", 130);
         list.SelectedIndexChanged += (_, _) => UpdateRuleButtons();
 
         var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Padding = new Padding(0, 4, 0, 0) };
-        var btnAdd = NvdaHelper.CreateAccessibleButton("إضافة مهمة...", "إنشاء مهمة تلقائية أو مجدولة جديدة (بالوقت أو الرام أو الاختصار العالمي)", async (_, _) => await AddRuleAsync(), 145);
-        var btnEdit = NvdaHelper.CreateAccessibleButton("تعديل", "تعديل المهمة المحددة", async (_, _) => await EditRuleAsync(), 95);
-        var btnToggle = NvdaHelper.CreateAccessibleButton("تفعيل / إيقاف", "تفعيل أو تعطيل المهمة المحددة", async (_, _) => await ToggleRuleAsync(), 125);
-        var btnRun = NvdaHelper.CreateAccessibleButton("تشغيل الآن", "تنفيذ المهمة المحددة فوراً للتحقق منها", async (_, _) => await RunRuleNowAsync(), 115);
-        var btnDelete = NvdaHelper.CreateAccessibleButton("حذف", "حذف المهمة المحددة نهائياً من الأداة ومن مجدول ويندوز", async (_, _) => await DeleteRuleAsync(), 95);
+        var btnAdd = NvdaHelper.CreateAccessibleButton("إضافة مهمة...", "إنشاء مهمة تلقائية أو مجدولة جديدة (بالوقت أو الرام أو الاختصار العالمي)", async (_, _) => await AddRuleAsync(), 135);
+        var btnEdit = NvdaHelper.CreateAccessibleButton("تعديل", "تعديل المهمة المحددة", async (_, _) => await EditRuleAsync(), 85);
+        var btnPauseResume = NvdaHelper.CreateAccessibleButton("تعليق / استئناف", "تعليق المهمة المحددة مؤقتاً أو استئنافها", async (_, _) => await TogglePauseRuleAsync(), 135);
+        var btnToggle = NvdaHelper.CreateAccessibleButton("تفعيل / إيقاف", "تفعيل أو إيقاف المهمة المحددة نهائياً", async (_, _) => await ToggleRuleAsync(), 120);
+        var btnRun = NvdaHelper.CreateAccessibleButton("تشغيل الآن", "تنفيذ المهمة المحددة فوراً للتحقق منها", async (_, _) => await RunRuleNowAsync(), 105);
+        var btnDelete = NvdaHelper.CreateAccessibleButton("حذف", "حذف المهمة المحددة نهائياً من الأداة ومن مجدول ويندوز", async (_, _) => await DeleteRuleAsync(), 85);
 
-        bar.Controls.AddRange([btnAdd, btnEdit, btnToggle, btnRun, btnDelete]);
+        bar.Controls.AddRange([btnAdd, btnEdit, btnPauseResume, btnToggle, btnRun, btnDelete]);
 
         layout.Controls.Add(summaryLabel, 0, 0);
         layout.Controls.Add(list, 0, 1);
         layout.Controls.Add(bar, 0, 2);
         tab.Controls.Add(layout);
 
-        return (summaryLabel, list, btnEdit, btnToggle, btnRun, btnDelete);
+        return (summaryLabel, list, btnEdit, btnPauseResume, btnToggle, btnRun, btnDelete);
     }
 
     private (Label, ListView) BuildLogTab(Panel tab)
@@ -180,7 +182,7 @@ public sealed class SchedulerPanel : UserControl, INavigableSection
         foreach (var rule in _settings.ScheduledRules)
         {
             var item = new ListViewItem(rule.Name) { Tag = rule };
-            item.SubItems.Add(rule.IsEnabled ? "مفعّلة" : "متوقفة");
+            item.SubItems.Add(rule.GetStatusSummaryAr());
             item.SubItems.Add(rule.GetFrequencySummaryAr());
             item.SubItems.Add(rule.GetScopeSummaryAr());
             item.SubItems.Add(rule.GetActionsSummaryAr());
@@ -191,6 +193,7 @@ public sealed class SchedulerPanel : UserControl, INavigableSection
 
         int total = _settings.ScheduledRules.Count;
         int active = _settings.ScheduledRules.Count(r => r.IsEnabled);
+        int paused = _settings.ScheduledRules.Count(r => r.IsEnabled && r.IsPaused);
         var hotkeyInfo = _getHotkeySummary?.Invoke();
         if (total == 0)
         {
@@ -202,8 +205,9 @@ public sealed class SchedulerPanel : UserControl, INavigableSection
         }
         else
         {
+            var pausedPart = paused > 0 ? $"، المعلّقة مؤقتاً: {paused}" : string.Empty;
             var extra = !string.IsNullOrWhiteSpace(hotkeyInfo) ? $" | {hotkeyInfo}" : string.Empty;
-            _rulesSummaryLabel.Text = $"عدد المهام: {total} (المفعّلة: {active}) — تظهر أيقونة المجدول في صينية النظام لإدارتها وتعطيلها بسرعة.{extra}";
+            _rulesSummaryLabel.Text = $"عدد المهام: {total} (النشطة: {active}{pausedPart}) — تظهر أيقونة المجدول في صينية النظام لإدارتها وتعليقها أو إيقافها بسرعة.{extra}";
         }
 
         UpdateRuleButtons();
@@ -232,8 +236,11 @@ public sealed class SchedulerPanel : UserControl, INavigableSection
 
     private void UpdateRuleButtons()
     {
-        bool hasSelection = GetSelectedRule() != null;
+        var selected = GetSelectedRule();
+        bool hasSelection = selected != null;
         _btnEditRule.Enabled = hasSelection;
+        _btnPauseResumeRule.Enabled = selected is { IsEnabled: true };
+        _btnPauseResumeRule.Text = selected is { IsEnabled: true, IsPaused: true } ? "استئناف المهمة" : "تعليق مؤقت";
         _btnToggleRule.Enabled = hasSelection;
         _btnRunRule.Enabled = hasSelection;
         _btnDeleteRule.Enabled = hasSelection;
@@ -282,12 +289,31 @@ public sealed class SchedulerPanel : UserControl, INavigableSection
         _statusCallback(res.MessageAr, !res.Success);
     }
 
+    private async Task TogglePauseRuleAsync()
+    {
+        var rule = GetSelectedRule();
+        if (rule == null || !rule.IsEnabled) return;
+
+        rule.IsPaused = !rule.IsPaused;
+        _settingsStore.Save(_settings);
+        var exePath = Environment.ProcessPath ?? Application.ExecutablePath;
+        var res = await _schedulerService.SyncRuleToWindowsAsync(rule, exePath, _settingsStore.DataDirectory);
+        var msg = rule.IsPaused
+            ? $"تم تعليق المهمة ({rule.Name}) مؤقتاً — لن تستأنف حتى تضغط «استئناف المهمة»."
+            : $"تم استئناف المهمة ({rule.Name}) بنجاح.";
+        _logger.Append("المجدول التلقائي", rule.IsPaused ? $"تعليق مهمة: {rule.Name}" : $"استئناف مهمة: {rule.Name}", res.Success, msg);
+        _onRulesChanged?.Invoke();
+        RefreshAllViews();
+        _statusCallback(msg, !res.Success);
+    }
+
     private async Task ToggleRuleAsync()
     {
         var rule = GetSelectedRule();
         if (rule == null) return;
 
         rule.IsEnabled = !rule.IsEnabled;
+        rule.IsPaused = false;
         _settingsStore.Save(_settings);
         var exePath = Environment.ProcessPath ?? Application.ExecutablePath;
         var res = await _schedulerService.SyncRuleToWindowsAsync(rule, exePath, _settingsStore.DataDirectory);

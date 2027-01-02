@@ -120,7 +120,7 @@ public sealed class SchedulerService
             : "$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest");
         sb.AppendLine($"Register-ScheduledTask -TaskName '{taskName}' -TaskPath '\\WinSystemCare\\' -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null");
 
-        if (!rule.IsEnabled)
+        if (!rule.IsActiveNow)
         {
             sb.AppendLine($"Disable-ScheduledTask -TaskName '{taskName}' -TaskPath '\\WinSystemCare\\' | Out-Null");
         }

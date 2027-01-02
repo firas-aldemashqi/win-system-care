@@ -455,10 +455,11 @@ public sealed class MainForm : Form
 
     private void RebuildTrayIconState()
     {
-        var enabledRules = _settings.ScheduledRules.Where(r => r.IsEnabled).ToList();
+        var activeOrPausedRules = _settings.ScheduledRules.Where(r => r.IsEnabled).ToList();
+        var stoppedRules = _settings.ScheduledRules.Where(r => !r.IsEnabled).ToList();
         _trayMenu.Items.Clear();
 
-        if (enabledRules.Count == 0)
+        if (activeOrPausedRules.Count == 0)
         {
             _trayIcon.Visible = false;
             return;
@@ -467,46 +468,186 @@ public sealed class MainForm : Form
         _trayMenu.Items.Add("فتح أداة صيانة النظام", null, (_, _) => RestoreFromTray());
         _trayMenu.Items.Add(new ToolStripSeparator());
 
-        foreach (var rule in enabledRules)
+        // 1. قائمة فرعية: المهام المجدولة النشطة (وتشمل المعلّقة مؤقتاً)
+        var activeMenu = new ToolStripMenuItem($"المهام المجدولة النشطة ({activeOrPausedRules.Count})");
+        foreach (var rule in activeOrPausedRules)
         {
             var capturedRule = rule;
-            _trayMenu.Items.Add(
-                $"إنهاء وتعطيل المهمة المجدولة: {capturedRule.Name}",
-                null,
-                async (_, _) => await DisableRuleFromTrayAsync(capturedRule));
+            var label = capturedRule.IsPaused
+                ? $"{capturedRule.Name} (معلّقة مؤقتاً)"
+                : capturedRule.Name;
+            var ruleItem = new ToolStripMenuItem(label);
+
+            var pauseResumeText = capturedRule.IsPaused ? "استئناف المهمة" : "تعليق المهمة مؤقتاً";
+            ruleItem.DropDownItems.Add(pauseResumeText, null, async (_, _) => await TogglePauseRuleFromTrayAsync(capturedRule));
+            ruleItem.DropDownItems.Add("إيقاف المهمة", null, async (_, _) => await StopRuleFromTrayAsync(capturedRule));
+            ruleItem.DropDownItems.Add(new ToolStripSeparator());
+            ruleItem.DropDownItems.Add("حذف المهمة...", null, async (_, _) => await DeleteRuleFromTrayAsync(capturedRule));
+
+            activeMenu.DropDownItems.Add(ruleItem);
+        }
+        _trayMenu.Items.Add(activeMenu);
+
+        // 2. قائمة فرعية: المهام المتوقفة (تظهر فقط إن وُجدت مهام متوقفة)
+        if (stoppedRules.Count > 0)
+        {
+            var stoppedMenu = new ToolStripMenuItem($"المهام المتوقفة ({stoppedRules.Count})");
+            foreach (var rule in stoppedRules)
+            {
+                var capturedRule = rule;
+                var ruleItem = new ToolStripMenuItem(capturedRule.Name);
+                ruleItem.DropDownItems.Add("تفعيل المهمة", null, async (_, _) => await EnableRuleFromTrayAsync(capturedRule));
+                ruleItem.DropDownItems.Add(new ToolStripSeparator());
+                ruleItem.DropDownItems.Add("حذف المهمة...", null, async (_, _) => await DeleteRuleFromTrayAsync(capturedRule));
+                stoppedMenu.DropDownItems.Add(ruleItem);
+            }
+            _trayMenu.Items.Add(stoppedMenu);
         }
 
-        var tipText = enabledRules.Count == 1
-            ? $"مهمة مجدولة: {enabledRules[0].Name}"
-            : $"المهام المجدولة ({enabledRules.Count}) — أداة صيانة النظام";
+        _trayMenu.Items.Add(new ToolStripSeparator());
+
+        // 3. إنهاء (إيقاف) جميع المهام دفعة واحدة
+        _trayMenu.Items.Add("إنهاء جميع المهام", null, async (_, _) => await StopAllRulesFromTrayAsync());
+
+        var tipText = activeOrPausedRules.Count == 1
+            ? (activeOrPausedRules[0].IsPaused
+                ? $"مهمة معلّقة مؤقتاً: {activeOrPausedRules[0].Name}"
+                : $"مهمة مجدولة: {activeOrPausedRules[0].Name}")
+            : $"المهام المجدولة ({activeOrPausedRules.Count}) — أداة صيانة النظام";
 
         // الحد الأقصى المسموح به في WinForms لـ NotifyIcon.Text هو 63 حرفاً
         _trayIcon.Text = tipText.Length > 63 ? tipText[..60] + "..." : tipText;
         _trayIcon.Visible = true;
     }
 
-    private async Task DisableRuleFromTrayAsync(ScheduledTaskRule rule)
+    private async Task TogglePauseRuleFromTrayAsync(ScheduledTaskRule rule)
+    {
+        rule.IsPaused = !rule.IsPaused;
+        _settingsStore.Save(_settings);
+
+        var exePath = Environment.ProcessPath ?? Application.ExecutablePath;
+        await _schedulerService.SyncRuleToWindowsAsync(rule, exePath, _settingsStore.DataDirectory);
+
+        var msg = rule.IsPaused
+            ? $"تم تعليق المهمة ({rule.Name}) مؤقتاً — لن تعمل حتى تضغط «استئناف المهمة»."
+            : $"تم استئناف المهمة ({rule.Name}) بنجاح.";
+        _logger.Append("صينية النظام", rule.IsPaused ? $"تعليق مهمة: {rule.Name}" : $"استئناف مهمة: {rule.Name}", true, msg);
+
+        OnScheduledRulesChanged();
+        NotifyTrayOrStatus(msg);
+    }
+
+    private async Task StopRuleFromTrayAsync(ScheduledTaskRule rule)
     {
         rule.IsEnabled = false;
+        rule.IsPaused = false;
         _settingsStore.Save(_settings);
 
         var exePath = Environment.ProcessPath ?? Application.ExecutablePath;
         await _schedulerService.SyncRuleToWindowsAsync(rule, exePath, _settingsStore.DataDirectory);
         await _schedulerService.SyncBackgroundTrayAutoStartAsync(_settings, exePath);
 
-        var msg = $"تم تعطيل المهمة المجدولة ({rule.Name}) — تبقى محفوظة داخل الأداة حتى تعيد تشغيلها.";
-        _logger.Append("صينية النظام", $"تعطيل مهمة: {rule.Name}", true, msg);
+        var msg = $"تم إيقاف المهمة المجدولة ({rule.Name}) — تبقى محفوظة في قائمة المهام المتوقفة حتى تعيد تفعيلها.";
+        _logger.Append("صينية النظام", $"إيقاف مهمة: {rule.Name}", true, msg);
 
         OnScheduledRulesChanged();
 
         if (!HasAnyEnabledScheduledRule() && !Visible)
         {
-            // لم تبقَ أي مهمة مفعّلة والنافذة مغلقة: تُغلق عملية الخلفية تماماً
             _allowRealClose = true;
             Close();
             return;
         }
 
+        NotifyTrayOrStatus(msg);
+    }
+
+    private async Task EnableRuleFromTrayAsync(ScheduledTaskRule rule)
+    {
+        rule.IsEnabled = true;
+        rule.IsPaused = false;
+        _settingsStore.Save(_settings);
+
+        var exePath = Environment.ProcessPath ?? Application.ExecutablePath;
+        await _schedulerService.SyncRuleToWindowsAsync(rule, exePath, _settingsStore.DataDirectory);
+        await _schedulerService.SyncBackgroundTrayAutoStartAsync(_settings, exePath);
+
+        var msg = $"تم تفعيل المهمة المجدولة ({rule.Name}) بنجاح.";
+        _logger.Append("صينية النظام", $"تفعيل مهمة: {rule.Name}", true, msg);
+
+        OnScheduledRulesChanged();
+        NotifyTrayOrStatus(msg);
+    }
+
+    private async Task DeleteRuleFromTrayAsync(ScheduledTaskRule rule)
+    {
+        var confirmRes = MessageBox.Show(
+            Visible ? this : null,
+            $"هل تريد حذف المهمة المجدولة ({rule.Name}) نهائياً من الأداة ومن مجدول مهام ويندوز؟",
+            "تأكيد حذف مهمة مجدولة",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Warning,
+            MessageBoxDefaultButton.Button2,
+            MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);
+
+        if (confirmRes != DialogResult.Yes)
+            return;
+
+        var exePath = Environment.ProcessPath ?? Application.ExecutablePath;
+        await _schedulerService.RemoveRuleFromWindowsAsync(rule);
+        _settings.ScheduledRules.Remove(rule);
+        _settingsStore.Save(_settings);
+        await _schedulerService.SyncBackgroundTrayAutoStartAsync(_settings, exePath);
+
+        var msg = $"تم حذف المهمة المجدولة ({rule.Name}) نهائياً من الأداة ومن مجدول ويندوز.";
+        _logger.Append("صينية النظام", $"حذف مهمة: {rule.Name}", true, msg);
+
+        OnScheduledRulesChanged();
+
+        if (!HasAnyEnabledScheduledRule() && !Visible)
+        {
+            _allowRealClose = true;
+            Close();
+            return;
+        }
+
+        NotifyTrayOrStatus(msg);
+    }
+
+    private async Task StopAllRulesFromTrayAsync()
+    {
+        var activeRules = _settings.ScheduledRules.Where(r => r.IsEnabled).ToList();
+        if (activeRules.Count == 0)
+            return;
+
+        var exePath = Environment.ProcessPath ?? Application.ExecutablePath;
+        foreach (var rule in activeRules)
+        {
+            rule.IsEnabled = false;
+            rule.IsPaused = false;
+            await _schedulerService.SyncRuleToWindowsAsync(rule, exePath, _settingsStore.DataDirectory);
+        }
+
+        _settingsStore.Save(_settings);
+        await _schedulerService.SyncBackgroundTrayAutoStartAsync(_settings, exePath);
+
+        var msg = $"تم إنهاء وإيقاف جميع المهام المجدولة ({activeRules.Count}) — تبقى محفوظة داخل الأداة حتى تعيد تفعيلها.";
+        _logger.Append("صينية النظام", "إنهاء جميع المهام المجدولة", true, msg);
+
+        OnScheduledRulesChanged();
+
+        if (!Visible)
+        {
+            _allowRealClose = true;
+            Close();
+            return;
+        }
+
+        SetStatusAndAnnounce(msg, urgent: false);
+    }
+
+    private void NotifyTrayOrStatus(string msg)
+    {
         if (_trayIcon.Visible && !Visible)
         {
             _trayIcon.ShowBalloonTip(2500, "المهام المجدولة", msg, ToolTipIcon.Info);
@@ -536,7 +677,7 @@ public sealed class MainForm : Form
     }
 
     /// <summary>
-    /// يزامن الاختصارات العالمية الخاصة بالمهام المفعّلة (OnGlobalHotkey) مع التحقق الذكي:
+    /// يزامن الاختصارات العالمية الخاصة بالمهام المفعّلة غير المعلّقة (OnGlobalHotkey) مع التحقق الذكي:
     /// إذا كانت الأداة نفسها قد سجّلت نفس الاختصارات بالفعل على نفس النافذة، لا تعيد تسجيلها ولا تُظهر تعارضاً وهمياً.
     /// </summary>
     private void SyncRuleGlobalHotkeys()
@@ -547,7 +688,7 @@ public sealed class MainForm : Form
             return;
 
         var desiredRules = _settings.ScheduledRules
-            .Where(r => r.IsEnabled && r.Frequency == ScheduleFrequency.OnGlobalHotkey)
+            .Where(r => r.IsActiveNow && r.Frequency == ScheduleFrequency.OnGlobalHotkey)
             .ToList();
 
         var desiredEntries = new List<(ScheduledTaskRule Rule, GlobalHotkeySpec Spec)>();
@@ -1003,7 +1144,7 @@ public sealed class MainForm : Form
         try
         {
             var ramRules = _settings.ScheduledRules
-                .Where(r => r.IsEnabled && r.Frequency == ScheduleFrequency.OnRamThreshold)
+                .Where(r => r.IsActiveNow && r.Frequency == ScheduleFrequency.OnRamThreshold)
                 .ToList();
 
             if (ramRules.Count == 0)
