@@ -510,6 +510,55 @@ public sealed class UpdateService
         return Convert.ToHexString(sha.ComputeHash(fs));
     }
 
+    /// <summary>
+    /// ينظّف ملفات المثبّتات المؤقتة (WinSystemCare_Update_*.exe) وسكربتات التحديث المتبقية في %TEMP%
+    /// بعد اكتمال التحديثات السابقة، مع تخطي أي ملف حديث جداً قد يكون قيد الاستخدام الآن.
+    /// </summary>
+    public static int CleanupOldDownloadedUpdates(TimeSpan? minAge = null, string? tempDirectory = null)
+    {
+        int deletedCount = 0;
+        var threshold = minAge ?? TimeSpan.FromMinutes(2);
+        var targetDir = string.IsNullOrWhiteSpace(tempDirectory) ? Path.GetTempPath() : tempDirectory;
+
+        if (!Directory.Exists(targetDir))
+            return 0;
+
+        string[] patterns = ["WinSystemCare_Update_*.exe", "wsc_apply_update_*.cmd"];
+        var nowUtc = DateTime.UtcNow;
+
+        foreach (var pattern in patterns)
+        {
+            IEnumerable<string> files;
+            try
+            {
+                files = Directory.EnumerateFiles(targetDir, pattern, SearchOption.TopDirectoryOnly);
+            }
+            catch
+            {
+                continue;
+            }
+
+            foreach (var file in files)
+            {
+                try
+                {
+                    var lastWriteUtc = File.GetLastWriteTimeUtc(file);
+                    if (nowUtc - lastWriteUtc < threshold)
+                        continue;
+
+                    File.Delete(file);
+                    deletedCount++;
+                }
+                catch
+                {
+                    // الملف قد يكون قيد الاستخدام حالياً — نتجاهله بأمان
+                }
+            }
+        }
+
+        return deletedCount;
+    }
+
     private static void TryDeleteFile(string path)
     {
         try { if (File.Exists(path)) File.Delete(path); } catch { }

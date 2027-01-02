@@ -167,4 +167,40 @@ public sealed class UpdateServiceTests
         Assert.True(res.Success, res.StandardError);
         Assert.Contains("hello world|أداة صيانة النظام", res.StandardOutput);
     }
+
+    [Fact]
+    public void CleanupOldDownloadedUpdates_DeletesOnlyOldUpdateArtifacts()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"wsc_upd_cleanup_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var oldExe = Path.Combine(tempDir, "WinSystemCare_Update_v1.9.0_abc123.exe");
+            var oldCmd = Path.Combine(tempDir, "wsc_apply_update_def456.cmd");
+            var freshExe = Path.Combine(tempDir, "WinSystemCare_Update_v1.9.5_new789.exe");
+            var unrelatedFile = Path.Combine(tempDir, "OtherApp_Update.exe");
+
+            File.WriteAllText(oldExe, "old");
+            File.WriteAllText(oldCmd, "old");
+            File.WriteAllText(freshExe, "fresh");
+            File.WriteAllText(unrelatedFile, "other");
+
+            var tenMinutesAgo = DateTime.UtcNow.AddMinutes(-10);
+            File.SetLastWriteTimeUtc(oldExe, tenMinutesAgo);
+            File.SetLastWriteTimeUtc(oldCmd, tenMinutesAgo);
+            File.SetLastWriteTimeUtc(unrelatedFile, tenMinutesAgo);
+
+            int deleted = UpdateService.CleanupOldDownloadedUpdates(TimeSpan.FromMinutes(2), tempDir);
+
+            Assert.Equal(2, deleted);
+            Assert.False(File.Exists(oldExe));
+            Assert.False(File.Exists(oldCmd));
+            Assert.True(File.Exists(freshExe));
+            Assert.True(File.Exists(unrelatedFile));
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
 }

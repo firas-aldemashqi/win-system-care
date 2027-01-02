@@ -375,7 +375,7 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
         footer.Controls.Add(NvdaHelper.CreateAccessibleButton(
             "استعادة نسخة احتياطية...",
             "استعادة إعدادات الأداة وجداول الصيانة من ملف محفوظ سابقاً",
-            (_, _) => ImportSettings(),
+            async (_, _) => await ImportSettingsAsync(),
             185));
 
         layout.Controls.Add(optionsGroup, 0, 0);
@@ -812,7 +812,7 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
         }
     }
 
-    private void ImportSettings()
+    private async Task ImportSettingsAsync()
     {
         using var dlg = new OpenFileDialog
         {
@@ -831,6 +831,8 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
         try
         {
             var imported = _settingsStore.ImportFromFile(dlg.FileName);
+            var previousRules = _settings.ScheduledRules.ToList();
+
             // نسخ القيم داخل الكائن المشترك _settings حتى تنعكس فوراً على جميع الشاشات
             _settings.MinimizeToTrayOnClose = imported.MinimizeToTrayOnClose;
             _settings.StartWithWindows = imported.StartWithWindows;
@@ -864,21 +866,42 @@ public sealed class SettingsSchedulerPanel : UserControl, INavigableSection
 
             _settingsStore.Save(_settings);
 
+            // مزامنة خيار بدء التشغيل التلقائي والمهام المجدولة مع Windows Task Scheduler فوراً
+            var exePath = Environment.ProcessPath ?? Application.ExecutablePath;
+            await _schedulerService.ConfigureStartWithWindowsAsync(_settings.StartWithWindows, exePath);
+
+            var importedIds = _settings.ScheduledRules
+                .Select(r => r.Id)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var oldRule in previousRules)
+            {
+                if (!importedIds.Contains(oldRule.Id))
+                {
+                    await _schedulerService.RemoveRuleFromWindowsAsync(oldRule);
+                }
+            }
+
+            foreach (var rule in _settings.ScheduledRules)
+            {
+                await _schedulerService.SyncRuleToWindowsAsync(rule, exePath, _settings.RunScheduledTasksAsSystem, _settingsStore.DataDirectory);
+            }
+
             var hotkeyRes = _onGlobalHotkeyChanged?.Invoke();
             UpdateHotkeyStatusDisplay(hotkeyRes);
             _onSettingsReplaced?.Invoke(_settings);
             RefreshAllViews();
 
             bool hotkeyFailed = hotkeyRes is { Enabled: true, Registered: false };
-            _logger.Append("الإعدادات", "استيراد الإعدادات", !hotkeyFailed, $"تم الاستيراد من: {dlg.FileName}");
+            _logger.Append("الإعدادات", "استيراد الإعدادات", !hotkeyFailed, $"تم الاستيراد ومزامنة المجدول من: {dlg.FileName}");
             RefreshLogList();
             if (hotkeyFailed && !string.IsNullOrWhiteSpace(hotkeyRes?.ErrorMessageAr))
             {
-                _statusCallback($"تم استيراد الإعدادات، لكن: {hotkeyRes.ErrorMessageAr}", true);
+                _statusCallback($"تم استيراد الإعدادات ومزامنة المجدول، لكن: {hotkeyRes.ErrorMessageAr}", true);
             }
             else
             {
-                _statusCallback("تم استيراد الإعدادات وجداول الصيانة بنجاح.", false);
+                _statusCallback("تم استيراد الإعدادات ومزامنة جداول الصيانة وبدء التشغيل التلقائي بنجاح.", false);
             }
         }
         catch (Exception ex)

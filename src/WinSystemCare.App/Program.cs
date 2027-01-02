@@ -96,6 +96,11 @@ internal static class Program
                 return 0;
             }
 
+            if (!isSelfTestUi)
+            {
+                _ = Task.Run(() => UpdateService.CleanupOldDownloadedUpdates());
+            }
+
             ApplicationConfiguration.Initialize();
 
             if (!isSelfTestUi)
