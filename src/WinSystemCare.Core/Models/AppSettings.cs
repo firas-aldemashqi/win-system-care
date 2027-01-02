@@ -2,7 +2,8 @@ namespace WinSystemCare.Core.Models;
 
 public sealed class AppSettings
 {
-    public bool MinimizeToTrayOnClose { get; set; } = true;
+    public bool MigratedToUnifiedRulesV2 { get; set; } = false;
+    public bool MinimizeToTrayOnClose { get; set; } = false;
     public bool StartWithWindows { get; set; } = false;
     public bool RunScheduledTasksAsSystem { get; set; } = false;
     public bool CreateRestorePointBeforeChanges { get; set; } = true;

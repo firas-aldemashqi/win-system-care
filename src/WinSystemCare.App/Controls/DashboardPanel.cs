@@ -12,7 +12,7 @@ public sealed class DashboardPanel : UserControl
     private readonly ExecutionLogger _logger;
     private readonly AppSettings _settings;
     private readonly Action<string, bool> _statusCallback;
-    private readonly Func<GlobalHotkeyRegistrationResult>? _getHotkeyStatus;
+    private readonly Func<string>? _getHotkeySummary;
 
     private readonly GroupBox _ramGroup;
     private readonly TextBox _ramSummaryBox;
@@ -26,7 +26,7 @@ public sealed class DashboardPanel : UserControl
         ExecutionLogger logger,
         AppSettings settings,
         Action<string, bool> statusCallback,
-        Func<GlobalHotkeyRegistrationResult>? getHotkeyStatus = null)
+        Func<string>? getHotkeySummary = null)
     {
         _ramService = ramService;
         _storageService = storageService;
@@ -34,7 +34,7 @@ public sealed class DashboardPanel : UserControl
         _logger = logger;
         _settings = settings;
         _statusCallback = statusCallback;
-        _getHotkeyStatus = getHotkeyStatus;
+        _getHotkeySummary = getHotkeySummary;
 
         NvdaHelper.ApplyRtlDefaults(this);
         Dock = DockStyle.Fill;
@@ -59,11 +59,10 @@ public sealed class DashboardPanel : UserControl
         _storageSummaryBox = CreateReadOnlySummaryBox("ملخص حالة الأقراص والتخزين");
         _schedulerSummaryBox = CreateReadOnlySummaryBox("ملخص المجدول التلقائي والحماية");
 
-        var initialHotkey = GlobalHotkeyHelper.FromSettings(_settings).DisplayText;
-        _ramGroup = WrapInGroup($"حالة الرام (Ctrl+Shift+R للإعلان الصوتي | {initialHotkey} للتقليص العالمي)", _ramSummaryBox);
+        _ramGroup = WrapInGroup("حالة الرام (Ctrl+Shift+R للإعلان الصوتي)", _ramSummaryBox);
         layout.Controls.Add(_ramGroup, 0, 1);
         layout.Controls.Add(WrapInGroup("حالة الأقراص (Ctrl+Shift+S للإعلان الصوتي)", _storageSummaryBox), 0, 2);
-        layout.Controls.Add(WrapInGroup("المجدول التلقائي والحماية", _schedulerSummaryBox), 0, 3);
+        layout.Controls.Add(WrapInGroup("المجدول التلقائي والمهام النشطة", _schedulerSummaryBox), 0, 3);
 
         var actionsBar = new FlowLayoutPanel
         {
@@ -123,12 +122,6 @@ public sealed class DashboardPanel : UserControl
 
     public async Task RefreshSummaryAsync(bool announce = false)
     {
-        var hotkeyStatus = _getHotkeyStatus?.Invoke();
-        var hotkeySpec = hotkeyStatus?.ConfiguredSpec ?? GlobalHotkeyHelper.FromSettings(_settings);
-        _ramGroup.Text = hotkeyStatus is { Enabled: true, Registered: true }
-            ? $"حالة الرام (Ctrl+Shift+R للإعلان الصوتي | {hotkeySpec.DisplayText} للتقليص العالمي)"
-            : "حالة الرام (Ctrl+Shift+R للإعلان الصوتي)";
-
         var ram = _ramService.GetRamStatus();
         _ramSummaryBox.Text =
             $"الاستهلاك الحالي: {ram.UsagePercent:0.0}% ({ByteSizeFormatter.Format(ram.UsedPhysicalBytes)} من أصل {ByteSizeFormatter.Format(ram.TotalPhysicalBytes)}){Environment.NewLine}" +
@@ -147,25 +140,21 @@ public sealed class DashboardPanel : UserControl
         }
 
         var enabledRules = _settings.ScheduledRules.Where(r => r.IsEnabled).ToList();
-        var autoRamLine = _settings.AutoRamOptimizeEnabled
-            ? $"التقليص التلقائي للرام: مفعّل عند تجاوز {_settings.AutoRamThresholdPercent}%."
-            : "التقليص التلقائي للرام حسب الحد: متوقف حالياً.";
-        var hotkeyLine = hotkeyStatus != null
-            ? hotkeyStatus.StatusSummaryAr
-            : _settings.GlobalRamHotkeyEnabled
-                ? $"الاختصار العالمي لتقليص الرام ({hotkeySpec.DisplayText}): لم يُسجَّل بعد."
-                : $"الاختصار العالمي لتقليص الرام ({hotkeySpec.DisplayText}): متوقف.";
+        var hotkeySummary = _getHotkeySummary?.Invoke();
 
         if (enabledRules.Count == 0)
         {
             _schedulerSummaryBox.Text =
-                $"لا توجد مهام مجدولة مفعّلة حالياً.{Environment.NewLine}{autoRamLine}{Environment.NewLine}{hotkeyLine}";
+                "لا توجد مهام مجدولة أو تلقائية مفعّلة حالياً — عند إغلاق الأداة تُغلق نهائياً دون بقاء في صينية النظام.";
         }
         else
         {
-            var rulesLines = enabledRules.Select(r => $"- {r.Name}: {r.GetFrequencySummaryAr()} ({r.GetActionsSummaryAr()})");
+            var rulesLines = enabledRules.Select(r => $"- {r.Name}: {r.GetFrequencySummaryAr()} | {r.GetScopeSummaryAr()}");
+            var extra = !string.IsNullOrWhiteSpace(hotkeySummary)
+                ? Environment.NewLine + hotkeySummary
+                : string.Empty;
             _schedulerSummaryBox.Text =
-                $"المهام المجدولة المفعّلة ({enabledRules.Count}):{Environment.NewLine}{string.Join(Environment.NewLine, rulesLines)}{Environment.NewLine}{autoRamLine} | {hotkeyLine}";
+                $"المهام المفعّلة في المجدول ({enabledRules.Count}):{Environment.NewLine}{string.Join(Environment.NewLine, rulesLines)}{extra}";
         }
 
         if (announce)

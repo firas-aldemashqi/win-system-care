@@ -73,7 +73,24 @@ internal static class Program
                     return 0;
                 }
 
-                var outcome = schedulerService.ExecuteRuleAsync(rule, settings, source: "مجدول ويندوز التلقائي").GetAwaiter().GetResult();
+                var scopeFilter = WinSystemCare.Core.Models.ScheduledActionScopeFilter.All;
+                int scopeIdx = Array.FindIndex(args, a => a.Equals("--actions-scope", StringComparison.OrdinalIgnoreCase));
+                if (scopeIdx >= 0 && scopeIdx + 1 < args.Length)
+                {
+                    if (args[scopeIdx + 1].Equals("system-only", StringComparison.OrdinalIgnoreCase))
+                        scopeFilter = WinSystemCare.Core.Models.ScheduledActionScopeFilter.SystemOnly;
+                    else if (args[scopeIdx + 1].Equals("user-only", StringComparison.OrdinalIgnoreCase))
+                        scopeFilter = WinSystemCare.Core.Models.ScheduledActionScopeFilter.UserOnly;
+                }
+
+                var taskSource = scopeFilter switch
+                {
+                    WinSystemCare.Core.Models.ScheduledActionScopeFilter.SystemOnly => "مجدول ويندوز (مستوى النظام)",
+                    WinSystemCare.Core.Models.ScheduledActionScopeFilter.UserOnly => "مجدول ويندوز (بعد تسجيل الدخول)",
+                    _ => "مجدول ويندوز التلقائي"
+                };
+
+                var outcome = schedulerService.ExecuteRuleAsync(rule, settings, source: taskSource, scopeFilter: scopeFilter).GetAwaiter().GetResult();
                 return outcome.Success ? 0 : 1;
             }
 

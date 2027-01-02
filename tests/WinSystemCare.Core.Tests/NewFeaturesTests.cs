@@ -121,6 +121,7 @@ public sealed class NewFeaturesTests : IDisposable
 
         var original = new AppSettings
         {
+            MigratedToUnifiedRulesV2 = true,
             GlobalRamHotkeyEnabled = true,
             AutoRamOptimizeEnabled = true,
             AutoRamThresholdPercent = 88,

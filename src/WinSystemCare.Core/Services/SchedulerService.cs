@@ -24,57 +24,83 @@ public sealed class SchedulerService
 
     /// <summary>
     /// يبني سكربت PowerShell نظيف لتسجيل المهمة في Windows Task Scheduler بدقة كاملة.
-    /// يدعم التشغيل للمستخدم الحالي (Interactive) أو على مستوى النظام بالكامل (NT AUTHORITY\SYSTEM).
+    /// يدعم التشغيل للمستخدم الحالي (Interactive) أو على مستوى النظام بالكامل (NT AUTHORITY\SYSTEM)،
+    /// مع تقسيم ذكي للعمليات التي تتطلب تسجيل الدخول (مثل المتصفحات وسلة المحذوفات) إلى مهمة مكمّلة فور تسجيل الدخول.
     /// </summary>
     public static string BuildRegisterTaskPowerShellScript(
         ScheduledTaskRule rule,
         string executablePath,
         bool runAsSystem = false,
-        string? dataDirectory = null)
+        string? dataDirectory = null,
+        ScheduledActionScopeFilter scopeFilter = ScheduledActionScopeFilter.All,
+        string? overrideTaskName = null,
+        bool forceAtLogonTrigger = false)
     {
-        var taskName = rule.GetWindowsTaskName().Replace("'", "''");
+        var taskName = (overrideTaskName ?? rule.GetWindowsTaskName()).Replace("'", "''");
         var safeExe = executablePath.Replace("'", "''");
-        var args = !string.IsNullOrWhiteSpace(dataDirectory)
-            ? $"--run-task {rule.Id} --data-dir \"{dataDirectory.Replace("\"", "")}\""
-            : $"--run-task {rule.Id}";
-        var safeArgs = args.Replace("'", "''");
+
+        var argsBuilder = new StringBuilder($"--run-task {rule.Id}");
+        if (scopeFilter == ScheduledActionScopeFilter.SystemOnly)
+            argsBuilder.Append(" --actions-scope system-only");
+        else if (scopeFilter == ScheduledActionScopeFilter.UserOnly)
+            argsBuilder.Append(" --actions-scope user-only");
+
+        if (!string.IsNullOrWhiteSpace(dataDirectory))
+            argsBuilder.Append($" --data-dir \"{dataDirectory.Replace("\"", "")}\"");
+
+        var safeArgs = argsBuilder.ToString().Replace("'", "''");
         var timeStr = $"{Math.Clamp(rule.Hour, 0, 23):00}:{Math.Clamp(rule.Minute, 0, 59):00}";
 
         var sb = new StringBuilder();
         sb.AppendLine($"$action = New-ScheduledTaskAction -Execute '{safeExe}' -Argument '{safeArgs}'");
 
-        switch (rule.Frequency)
+        if (forceAtLogonTrigger)
         {
-            case ScheduleFrequency.Daily:
-                sb.AppendLine($"$trigger = New-ScheduledTaskTrigger -Daily -At '{timeStr}'");
-                break;
+            sb.AppendLine("$trigger = New-ScheduledTaskTrigger -AtLogOn");
+            if (rule.LogonDelayMinutes > 0)
+            {
+                sb.AppendLine($"$trigger.Delay = 'PT{Math.Clamp(rule.LogonDelayMinutes, 1, 60)}M'");
+            }
+        }
+        else
+        {
+            switch (rule.Frequency)
+            {
+                case ScheduleFrequency.Daily:
+                    sb.AppendLine($"$trigger = New-ScheduledTaskTrigger -Daily -At '{timeStr}'");
+                    break;
 
-            case ScheduleFrequency.Weekly:
-                var days = (rule.WeeklyDays.Count > 0 ? rule.WeeklyDays : [DayOfWeek.Friday])
-                    .Select(d => d.ToString());
-                sb.AppendLine($"$trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek {string.Join(",", days)} -At '{timeStr}'");
-                break;
+                case ScheduleFrequency.Weekly:
+                    var days = (rule.WeeklyDays.Count > 0 ? rule.WeeklyDays : [DayOfWeek.Friday])
+                        .Select(d => d.ToString());
+                    sb.AppendLine($"$trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek {string.Join(",", days)} -At '{timeStr}'");
+                    break;
 
-            case ScheduleFrequency.Monthly:
-                int dom = Math.Clamp(rule.DayOfMonth, 1, 28);
-                sb.AppendLine($"$startBoundary = (Get-Date -Day {dom} -Hour {Math.Clamp(rule.Hour, 0, 23)} -Minute {Math.Clamp(rule.Minute, 0, 59)} -Second 0).ToString('yyyy-MM-ddTHH:mm:ss')");
-                sb.AppendLine($"$trigger = New-ScheduledTaskTrigger -Once -At $startBoundary -RepetitionInterval (New-TimeSpan -Days 30) -RepetitionDuration (New-TimeSpan -Days 3650)");
-                break;
+                case ScheduleFrequency.Monthly:
+                    int dom = Math.Clamp(rule.DayOfMonth, 1, 28);
+                    sb.AppendLine($"$startBoundary = (Get-Date -Day {dom} -Hour {Math.Clamp(rule.Hour, 0, 23)} -Minute {Math.Clamp(rule.Minute, 0, 59)} -Second 0).ToString('yyyy-MM-ddTHH:mm:ss')");
+                    sb.AppendLine("$trigger = New-ScheduledTaskTrigger -Once -At $startBoundary -RepetitionInterval (New-TimeSpan -Days 30) -RepetitionDuration (New-TimeSpan -Days 3650)");
+                    break;
 
-            case ScheduleFrequency.EveryXHours:
-                int hours = Math.Clamp(rule.IntervalHours, 1, 24);
-                sb.AppendLine($"$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Hours {hours}) -RepetitionDuration (New-TimeSpan -Days 3650)");
-                break;
+                case ScheduleFrequency.EveryXHours:
+                    int hours = Math.Clamp(rule.IntervalHours, 1, 24);
+                    sb.AppendLine($"$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Hours {hours}) -RepetitionDuration (New-TimeSpan -Days 3650)");
+                    break;
 
-            case ScheduleFrequency.OnLogon:
-                sb.AppendLine(runAsSystem
-                    ? "$trigger = New-ScheduledTaskTrigger -AtStartup"
-                    : "$trigger = New-ScheduledTaskTrigger -AtLogOn");
-                if (rule.LogonDelayMinutes > 0)
-                {
-                    sb.AppendLine($"$trigger.Delay = 'PT{Math.Clamp(rule.LogonDelayMinutes, 1, 60)}M'");
-                }
-                break;
+                case ScheduleFrequency.OnLogon:
+                    sb.AppendLine(runAsSystem
+                        ? "$trigger = New-ScheduledTaskTrigger -AtStartup"
+                        : "$trigger = New-ScheduledTaskTrigger -AtLogOn");
+                    if (rule.LogonDelayMinutes > 0)
+                    {
+                        sb.AppendLine($"$trigger.Delay = 'PT{Math.Clamp(rule.LogonDelayMinutes, 1, 60)}M'");
+                    }
+                    break;
+
+                default:
+                    sb.AppendLine("$trigger = New-ScheduledTaskTrigger -AtLogOn");
+                    break;
+            }
         }
 
         var settingsFlags = new List<string> { "-StartWhenAvailable", "-ExecutionTimeLimit (New-TimeSpan -Hours 1)" };
@@ -102,13 +128,33 @@ public sealed class SchedulerService
         return sb.ToString();
     }
 
-    public async Task<OperationOutcome> SyncRuleToWindowsAsync(
+    public Task<OperationOutcome> SyncRuleToWindowsAsync(
         ScheduledTaskRule rule,
         string executablePath,
-        bool runAsSystem = false,
         string? dataDirectory = null,
         CancellationToken cancellationToken = default)
     {
+        return SyncRuleToWindowsAsync(rule, executablePath, rule.RunAsSystem, dataDirectory, cancellationToken);
+    }
+
+    public async Task<OperationOutcome> SyncRuleToWindowsAsync(
+        ScheduledTaskRule rule,
+        string executablePath,
+        bool runAsSystem,
+        string? dataDirectory = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!rule.IsWindowsScheduledTask)
+        {
+            // مهام الرام التلقائي والاختصار العالمي تعمل داخل عملية الخلفية النشطة؛ ننظف أي مهمة مجدول قديمة إن وُجدت
+            await RemoveRuleFromWindowsAsync(rule, cancellationToken);
+            return new OperationOutcome
+            {
+                Success = true,
+                MessageAr = $"تم حفظ المهمة التلقائية ({rule.Name}) وتفعيلها في الخلفية."
+            };
+        }
+
         if (!OperatingSystem.IsWindows())
         {
             return new OperationOutcome
@@ -119,15 +165,64 @@ public sealed class SchedulerService
         }
 
         var effectiveDataDir = string.IsNullOrWhiteSpace(dataDirectory) ? _settingsStore.DataDirectory : dataDirectory;
-        var script = BuildRegisterTaskPowerShellScript(rule, executablePath, runAsSystem, runAsSystem ? effectiveDataDir : null);
-        var res = await ProcessRunner.RunPowerShellAsync(script, cancellationToken, timeoutMs: 30_000);
+        var postLogonName = rule.GetWindowsPostLogonTaskName().Replace("'", "''");
+        var mainName = rule.GetWindowsTaskName().Replace("'", "''");
+
+        if (runAsSystem && rule.GetUserSessionOnlyActions() != ScheduledActionFlags.None)
+        {
+            var sb = new StringBuilder();
+            bool hasSystemActions = rule.GetSystemLevelActions() != ScheduledActionFlags.None;
+            if (hasSystemActions)
+            {
+                sb.AppendLine(BuildRegisterTaskPowerShellScript(
+                    rule,
+                    executablePath,
+                    runAsSystem: true,
+                    dataDirectory: effectiveDataDir,
+                    scopeFilter: ScheduledActionScopeFilter.SystemOnly));
+            }
+            else
+            {
+                sb.AppendLine($"Unregister-ScheduledTask -TaskName '{mainName}' -TaskPath '\\WinSystemCare\\' -Confirm:$false -ErrorAction SilentlyContinue");
+            }
+
+            // العمليات المرتبطة بجلسة المستخدم (المتصفحات / سلة المحذوفات) تبقى محفوظة لتُنفَّذ تلقائياً فور تسجيل الدخول
+            sb.AppendLine(BuildRegisterTaskPowerShellScript(
+                rule,
+                executablePath,
+                runAsSystem: false,
+                dataDirectory: null,
+                scopeFilter: ScheduledActionScopeFilter.UserOnly,
+                overrideTaskName: rule.GetWindowsPostLogonTaskName(),
+                forceAtLogonTrigger: true));
+
+            var splitRes = await ProcessRunner.RunPowerShellAsync(sb.ToString(), cancellationToken, timeoutMs: 30_000);
+            return splitRes.Success
+                ? new OperationOutcome
+                {
+                    Success = true,
+                    MessageAr = $"تمت جدولة ({rule.Name}): عمليات النظام العام على مستوى SYSTEM، وعمليات حساب المستخدم فور تسجيل الدخول."
+                }
+                : new OperationOutcome { Success = false, MessageAr = $"تعذر جدولة المهمة ({rule.Name}) في ويندوز.", TechnicalDetails = splitRes.StandardError };
+        }
+
+        var script = new StringBuilder();
+        script.AppendLine(BuildRegisterTaskPowerShellScript(
+            rule,
+            executablePath,
+            runAsSystem: runAsSystem,
+            dataDirectory: runAsSystem ? effectiveDataDir : null,
+            scopeFilter: ScheduledActionScopeFilter.All));
+        script.AppendLine($"Unregister-ScheduledTask -TaskName '{postLogonName}' -TaskPath '\\WinSystemCare\\' -Confirm:$false -ErrorAction SilentlyContinue");
+
+        var res = await ProcessRunner.RunPowerShellAsync(script.ToString(), cancellationToken, timeoutMs: 30_000);
         return res.Success
             ? new OperationOutcome
             {
                 Success = true,
                 MessageAr = runAsSystem
                     ? $"تم حفظ وجدولة المهمة ({rule.Name}) على مستوى النظام (SYSTEM) بنجاح."
-                    : $"تم حفظ وجدولة المهمة ({rule.Name}) في ويندوز بنجاح."
+                    : $"تم حفظ وجدولة المهمة ({rule.Name}) للمستخدم الحالي في ويندوز بنجاح."
             }
             : new OperationOutcome { Success = false, MessageAr = $"تعذر جدولة المهمة ({rule.Name}) في ويندوز.", TechnicalDetails = res.StandardError };
     }
@@ -142,11 +237,27 @@ public sealed class SchedulerService
         }
 
         var taskName = rule.GetWindowsTaskName().Replace("'", "''");
-        var script = $"Unregister-ScheduledTask -TaskName '{taskName}' -TaskPath '\\WinSystemCare\\' -Confirm:$false -ErrorAction SilentlyContinue";
+        var postLogonName = rule.GetWindowsPostLogonTaskName().Replace("'", "''");
+        var script =
+            $"Unregister-ScheduledTask -TaskName '{taskName}' -TaskPath '\\WinSystemCare\\' -Confirm:$false -ErrorAction SilentlyContinue; " +
+            $"Unregister-ScheduledTask -TaskName '{postLogonName}' -TaskPath '\\WinSystemCare\\' -Confirm:$false -ErrorAction SilentlyContinue";
         var res = await ProcessRunner.RunPowerShellAsync(script, cancellationToken, timeoutMs: 20_000);
         return res.Success
             ? new OperationOutcome { Success = true, MessageAr = $"تمت إزالة المهمة ({rule.Name}) من مجدول ويندوز." }
             : new OperationOutcome { Success = false, MessageAr = "تعذرت إزالة المهمة من مجدول ويندوز.", TechnicalDetails = res.StandardError };
+    }
+
+    /// <summary>
+    /// يزامن مهمة بدء التشغيل الخلفية (WinSystemCare_AutoStart) تلقائياً:
+    /// تُسجَّل فقط عند وجود مهمة مجدولة/تلقائية مفعّلة، وتُحذف تلقائياً عند عدم وجود أي مهمة مفعّلة.
+    /// </summary>
+    public Task<OperationOutcome> SyncBackgroundTrayAutoStartAsync(
+        AppSettings settings,
+        string executablePath,
+        CancellationToken cancellationToken = default)
+    {
+        bool hasAnyEnabledRule = settings.ScheduledRules.Any(r => r.IsEnabled);
+        return ConfigureStartWithWindowsAsync(hasAnyEnabledRule, executablePath, cancellationToken);
     }
 
     public async Task<OperationOutcome> ConfigureStartWithWindowsAsync(
@@ -172,12 +283,29 @@ public sealed class SchedulerService
             : new OperationOutcome { Success = false, MessageAr = "تعذر تحديث إعداد التشغيل التلقائي.", TechnicalDetails = res.StandardError };
     }
 
-    public async Task<OperationOutcome> ExecuteRuleAsync(
+    public Task<OperationOutcome> ExecuteRuleAsync(
         ScheduledTaskRule rule,
         AppSettings settings,
         string source = "المجدول التلقائي",
         CancellationToken cancellationToken = default)
     {
+        return ExecuteRuleAsync(rule, settings, source, ScheduledActionScopeFilter.All, cancellationToken);
+    }
+
+    public async Task<OperationOutcome> ExecuteRuleAsync(
+        ScheduledTaskRule rule,
+        AppSettings settings,
+        string source,
+        ScheduledActionScopeFilter scopeFilter,
+        CancellationToken cancellationToken = default)
+    {
+        var effectiveActions = scopeFilter switch
+        {
+            ScheduledActionScopeFilter.SystemOnly => rule.GetSystemLevelActions(),
+            ScheduledActionScopeFilter.UserOnly => rule.GetUserSessionOnlyActions(),
+            _ => rule.Actions
+        };
+
         var summaryParts = new List<string>();
         int attemptedSteps = 0;
         int failedSteps = 0;
@@ -189,21 +317,21 @@ public sealed class SchedulerService
             var categories = _storageService.BuildDefaultCategories();
             foreach (var c in categories) c.IsSelected = false;
 
-            if (rule.Actions.HasFlag(ScheduledActionFlags.CleanTempFiles))
+            if (effectiveActions.HasFlag(ScheduledActionFlags.CleanTempFiles))
             {
                 SelectCategories(categories, StorageCategoryId.UserTemp, StorageCategoryId.WindowsTemp,
                     StorageCategoryId.WindowsErrorReports, StorageCategoryId.CrashDumps, StorageCategoryId.ThumbnailsCache);
             }
-            if (rule.Actions.HasFlag(ScheduledActionFlags.CleanBrowserCaches))
+            if (effectiveActions.HasFlag(ScheduledActionFlags.CleanBrowserCaches))
             {
                 SelectCategories(categories, StorageCategoryId.EdgeCache, StorageCategoryId.ChromeCache,
                     StorageCategoryId.FirefoxCache, StorageCategoryId.BraveCache);
             }
-            if (rule.Actions.HasFlag(ScheduledActionFlags.CleanWindowsUpdateCache))
+            if (effectiveActions.HasFlag(ScheduledActionFlags.CleanWindowsUpdateCache))
             {
                 SelectCategories(categories, StorageCategoryId.WindowsUpdateCache, StorageCategoryId.DeliveryOptimization);
             }
-            if (rule.Actions.HasFlag(ScheduledActionFlags.EmptyRecycleBin))
+            if (effectiveActions.HasFlag(ScheduledActionFlags.EmptyRecycleBin))
             {
                 SelectCategories(categories, StorageCategoryId.RecycleBin);
             }
@@ -219,11 +347,11 @@ public sealed class SchedulerService
             }
 
             // 2. مهام تحسين الرام
-            if (rule.Actions.HasFlag(ScheduledActionFlags.OptimizeRamLight) ||
-                rule.Actions.HasFlag(ScheduledActionFlags.OptimizeRamDeep))
+            if (effectiveActions.HasFlag(ScheduledActionFlags.OptimizeRamLight) ||
+                effectiveActions.HasFlag(ScheduledActionFlags.OptimizeRamDeep))
             {
                 attemptedSteps++;
-                bool deep = rule.Actions.HasFlag(ScheduledActionFlags.OptimizeRamDeep);
+                bool deep = effectiveActions.HasFlag(ScheduledActionFlags.OptimizeRamDeep);
                 var ramRes = await _ramService.OptimizeRamAsync(new RamCleanOptions
                 {
                     TrimWorkingSets = true,
@@ -238,7 +366,7 @@ public sealed class SchedulerService
             }
 
             // 3. تحسين الأقراص
-            if (rule.Actions.HasFlag(ScheduledActionFlags.OptimizeDrives))
+            if (effectiveActions.HasFlag(ScheduledActionFlags.OptimizeDrives))
             {
                 attemptedSteps++;
                 var drives = await _storageService.GetDrivesSummaryAsync(cancellationToken);
@@ -256,7 +384,7 @@ public sealed class SchedulerService
             }
 
             // 4. إنعاش اتصال الإنترنت
-            if (rule.Actions.HasFlag(ScheduledActionFlags.FlushDns))
+            if (effectiveActions.HasFlag(ScheduledActionFlags.FlushDns))
             {
                 attemptedSteps++;
                 var maint = new SystemMaintenanceService();
@@ -270,14 +398,13 @@ public sealed class SchedulerService
                 ? string.Join(" | ", summaryParts)
                 : "لم تكن هناك مهام محددة داخل القاعدة.";
 
-            // الفشل الحقيقي يحدث فقط إذا فشلت جميع الخطوات المنفذة (أما التحذيرات البسيطة فتُسجّل كملاحظة دون إرجاع رمز فشل 1 لمجدول ويندوز)
             bool hardFailure = attemptedSteps > 0 && failedSteps >= attemptedSteps;
             bool anyIssue = hardFailure || failedSteps > 0 || hasWarnings;
 
             rule.LastRunAt = DateTime.Now;
             rule.LastRunSummaryAr = fullSummary;
             _settingsStore.Save(settings);
-            _logger.Append(source, $"تنفيذ الجدول: {rule.Name}", !anyIssue, fullSummary);
+            _logger.Append(source, $"تنفيذ المهمة: {rule.Name}", !anyIssue, fullSummary);
 
             return new OperationOutcome
             {
@@ -292,7 +419,7 @@ public sealed class SchedulerService
         }
         catch (Exception ex)
         {
-            _logger.Append(source, $"تنفيذ الجدول: {rule.Name}", false, $"فشل التنفيذ: {ex.Message}");
+            _logger.Append(source, $"تنفيذ المهمة: {rule.Name}", false, $"فشل التنفيذ: {ex.Message}");
             return new OperationOutcome
             {
                 Success = false,

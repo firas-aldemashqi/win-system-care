@@ -9,7 +9,7 @@ namespace WinSystemCare.App;
 
 public sealed class MainForm : Form
 {
-    private const int GlobalRamHotkeyId = 9001;
+    private const int RuleHotkeyIdBase = 9100;
 
     private readonly SettingsStore _settingsStore;
     private readonly AppSettings _settings;
@@ -34,10 +34,10 @@ public sealed class MainForm : Form
     private readonly Panel _contentHost;
     private readonly Label _shortcutsHint;
     private readonly ToolStripStatusLabel _statusLabel;
+    private readonly ContextMenuStrip _trayMenu;
     private readonly NotifyIcon _trayIcon;
-    private readonly ToolStripMenuItem _trayQuickRamMenuItem;
     private readonly System.Windows.Forms.Timer _silentRefreshTimer;
-    private readonly System.Windows.Forms.Timer _autoRamMonitorTimer;
+    private readonly System.Windows.Forms.Timer _ramRuleMonitorTimer;
 
     private readonly DashboardPanel _dashboardPanel;
     private readonly StoragePanel _storagePanel;
@@ -46,18 +46,22 @@ public sealed class MainForm : Form
     private readonly SystemHealthPanel _systemHealthPanel;
     private readonly DriversPanel _driversPanel;
     private readonly DellBiosPanel? _dellBiosPanel;
-    private readonly SettingsSchedulerPanel _settingsPanel;
+    private readonly SchedulerPanel _schedulerPanel;
+    private readonly AppSettingsPanel _settingsPanel;
     private readonly AboutPanel _aboutPanel;
     private readonly UserControl[] _sections;
     private readonly int _dellBiosSectionIndex = -1;
+    private readonly int _schedulerSectionIndex;
     private readonly int _settingsSectionIndex;
     private readonly int _aboutSectionIndex;
     private readonly string? _startupSettingsWarningAr;
 
-    private DateTime _lastAutoRamRunUtc = DateTime.MinValue;
+    private readonly Dictionary<string, DateTime> _lastRamRuleRunUtc = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<int, (ScheduledTaskRule Rule, GlobalHotkeySpec Spec)> _registeredRuleHotkeys = new();
+    private readonly List<string> _hotkeyConflictWarnings = [];
+    private IntPtr _registeredHotkeysHandle = IntPtr.Zero;
+
     private bool _allowRealClose;
-    private bool _hotkeyRegistered;
-    private GlobalHotkeyRegistrationResult _hotkeyStatus;
     private int _activeSectionIndex = -1;
 
     public MainForm(
@@ -103,17 +107,6 @@ public sealed class MainForm : Form
         _driverManagementService = driverManagementService;
         _startupSettingsWarningAr = startupSettingsWarningAr;
 
-        var initialSpec = GlobalHotkeyHelper.FromSettings(_settings);
-        _hotkeyStatus = new GlobalHotkeyRegistrationResult
-        {
-            Enabled = _settings.GlobalRamHotkeyEnabled,
-            Registered = false,
-            ConfiguredSpec = initialSpec,
-            StatusSummaryAr = _settings.GlobalRamHotkeyEnabled
-                ? $"الاختصار العالمي لتقليص الرام ({initialSpec.DisplayText}): لم يُسجَّل بعد."
-                : $"الاختصار العالمي لتقليص الرام ({initialSpec.DisplayText}): متوقف."
-        };
-
         NvdaHelper.ApplyRtlDefaults(this);
         Text = "أداة صيانة النظام";
         AccessibleName = "أداة صيانة النظام";
@@ -131,7 +124,7 @@ public sealed class MainForm : Form
             _logger,
             _settings,
             SetStatusAndAnnounce,
-            getHotkeyStatus: () => _hotkeyStatus);
+            getHotkeySummary: BuildActiveHotkeysSummary);
         _storagePanel = new StoragePanel(_storageService, _settings, _settingsStore, _logger, SetStatusAndAnnounce);
         _ramPanel = new RamPanel(_ramService, _settings, _settingsStore, _logger, SetStatusAndAnnounce);
         _bloatwarePanel = new BloatwarePanel(_bloatwareService, _win32AppsService, _startupService, _restorePointService, _rollbackService, _settings, _settingsStore, _logger, SetStatusAndAnnounce);
@@ -166,15 +159,23 @@ public sealed class MainForm : Form
                 SetStatusAndAnnounce);
         }
 
-        _settingsPanel = new SettingsSchedulerPanel(
+        _schedulerPanel = new SchedulerPanel(
             _settings,
             _settingsStore,
             _schedulerService,
             _logger,
             SetStatusAndAnnounce,
-            onGlobalHotkeyChanged: ConfigureGlobalRamHotkey,
-            getGlobalHotkeyStatus: () => _hotkeyStatus,
-            onSettingsReplaced: updated => { _ = _dashboardPanel.RefreshSummaryAsync(announce: false); });
+            onRulesChanged: OnScheduledRulesChanged,
+            getHotkeySummary: BuildActiveHotkeysSummary);
+
+        _settingsPanel = new AppSettingsPanel(
+            _settings,
+            _settingsStore,
+            _schedulerService,
+            _logger,
+            SetStatusAndAnnounce,
+            onSettingsReplaced: _ => OnScheduledRulesChanged());
+
         _aboutPanel = new AboutPanel(_updateService, _logger, SetStatusAndAnnounce, RequestCleanExitForUpdate);
 
         var sectionList = new List<UserControl>
@@ -202,6 +203,10 @@ public sealed class MainForm : Form
             sectionList.Add(_dellBiosPanel);
             navNames.Add("بايوس ديل");
         }
+
+        _schedulerSectionIndex = sectionList.Count;
+        sectionList.Add(_schedulerPanel);
+        navNames.Add("المجدول التلقائي");
 
         _settingsSectionIndex = sectionList.Count;
         sectionList.Add(_settingsPanel);
@@ -231,7 +236,7 @@ public sealed class MainForm : Form
             Font = new Font(NvdaHelper.DefaultUiFont, FontStyle.Bold)
         };
 
-        // أسماء الأقسام فقط بدون أي أرقام منطوقة في NVDA؛ والاختصارات Alt+1..9 مبرمجة داخلياً
+        // أسماء الأقسام فقط بدون أي أرقام منطوقة في NVDA؛ والاختصارات Alt+1..9/0 مبرمجة داخلياً
         _navList = new ListBox
         {
             Dock = DockStyle.Fill,
@@ -256,17 +261,18 @@ public sealed class MainForm : Form
             int idx = _navList.IndexFromPoint(e.Location);
             if (idx >= 0)
             {
-                _navList.SelectedIndex = idx;
-                ShowSection(idx, moveFocusToContent: true, announce: true);
+                ShowSection(idx, moveFocusToContent: false, announce: true);
             }
         };
 
         _shortcutsHint = new Label
         {
-            Text = BuildShortcutsHintText(_hotkeyStatus),
+            Text = BuildShortcutsHintText(),
             Dock = DockStyle.Bottom,
             Height = 112,
-            AccessibleName = "دليل الاختصارات"
+            ForeColor = SystemColors.ControlDarkDark,
+            Font = new Font("Segoe UI", 8.5f),
+            AccessibleName = "دليل اختصارات لوحة المفاتيح"
         };
 
         navPanel.Controls.Add(_navList);
@@ -276,17 +282,12 @@ public sealed class MainForm : Form
         _contentHost = new Panel
         {
             Dock = DockStyle.Fill,
-            Padding = new Padding(4),
             TabIndex = 1,
-            AccessibleName = "محتوى القسم النشط"
+            AccessibleName = "محتوى القسم الحالي"
         };
 
-        var statusStrip = new StatusStrip
-        {
-            RightToLeft = RightToLeft.Yes,
-            AccessibleName = "شريط الحالة"
-        };
-        _statusLabel = new ToolStripStatusLabel("جاهز — استخدم الأسهم لتصفح الأقسام واضغط Enter أو مسافة لفتح القسم.")
+        var statusStrip = new StatusStrip { SizingGrip = false };
+        _statusLabel = new ToolStripStatusLabel("جاهز — استخدم الأسهم لاختيار قسم واضغط Enter أو مسافة لفتحه.")
         {
             Spring = true,
             TextAlign = ContentAlignment.MiddleRight
@@ -297,29 +298,17 @@ public sealed class MainForm : Form
         Controls.Add(navPanel);
         Controls.Add(statusStrip);
 
-        // أيقونة الخلفية بجوار الساعة
-        var trayMenu = new ContextMenuStrip { RightToLeft = RightToLeft.Yes };
-        trayMenu.Items.Add("فتح أداة صيانة النظام", null, (_, _) => RestoreFromTray());
-        _trayQuickRamMenuItem = new ToolStripMenuItem(
-            BuildTrayQuickRamMenuText(_hotkeyStatus),
-            null,
-            async (_, _) => await RunQuickTrayRamOptimizeAsync(announceViaNvda: true));
-        trayMenu.Items.Add(_trayQuickRamMenuItem);
-        trayMenu.Items.Add(new ToolStripSeparator());
-        trayMenu.Items.Add("خروج نهائي", null, (_, _) =>
-        {
-            _allowRealClose = true;
-            Close();
-        });
-
+        // صينية النظام: تظهر حصراً عند وجود مهام مجدولة/تلقائية مفعّلة فقط
+        _trayMenu = new ContextMenuStrip { RightToLeft = RightToLeft.Yes };
         _trayIcon = new NotifyIcon
         {
             Icon = SystemIcons.Shield,
-            Text = "أداة صيانة النظام",
-            ContextMenuStrip = trayMenu,
-            Visible = true
+            Text = "المهام المجدولة — أداة صيانة النظام",
+            ContextMenuStrip = _trayMenu,
+            Visible = false
         };
         _trayIcon.DoubleClick += (_, _) => RestoreFromTray();
+        RebuildTrayIconState();
 
         // مؤقت تحديث صامت لأرقام الرام (لا يصدر أي صوت في NVDA)
         _silentRefreshTimer = new System.Windows.Forms.Timer { Interval = 5000 };
@@ -330,12 +319,12 @@ public sealed class MainForm : Form
         };
         _silentRefreshTimer.Start();
 
-        // مؤقت مراقبة الرام التلقائي بالخلفية كل دقيقة
-        _autoRamMonitorTimer = new System.Windows.Forms.Timer { Interval = 60_000 };
-        _autoRamMonitorTimer.Tick += async (_, _) => await CheckAutoRamThresholdAsync();
-        _autoRamMonitorTimer.Start();
+        // مؤقت مراقبة مهام نسبة الرام التلقائية كل دقيقة
+        _ramRuleMonitorTimer = new System.Windows.Forms.Timer { Interval = 60_000 };
+        _ramRuleMonitorTimer.Tick += async (_, _) => await CheckRamThresholdRulesAsync();
+        _ramRuleMonitorTimer.Start();
 
-        HandleCreated += (_, _) => ConfigureGlobalRamHotkey();
+        HandleCreated += (_, _) => SyncRuleGlobalHotkeys();
 
         Load += async (_, _) =>
         {
@@ -354,33 +343,52 @@ public sealed class MainForm : Form
             }
 
             await _storagePanel.RefreshDrivesAsync();
-            _settingsPanel.RefreshHotkeyStatus();
+            SyncRuleGlobalHotkeys();
+            RebuildTrayIconState();
 
             if (startMinimized && string.IsNullOrWhiteSpace(initialDriverBackupFile))
             {
-                WindowState = FormWindowState.Minimized;
-                Hide();
+                if (HasAnyEnabledScheduledRule())
+                {
+                    WindowState = FormWindowState.Minimized;
+                    Hide();
+                }
+                else
+                {
+                    // إذا لم توجد أي مهمة مفعّلة في المجدول عند التشغيل الصامت، تُغلق الأداة فوراً
+                    _allowRealClose = true;
+                    Close();
+                    return;
+                }
             }
 
             if (!string.IsNullOrWhiteSpace(_startupSettingsWarningAr))
             {
                 SetStatusAndAnnounce(_startupSettingsWarningAr, urgent: true);
-                if (startMinimized)
+                if (startMinimized && _trayIcon.Visible)
                 {
                     _trayIcon.ShowBalloonTip(5000, "تنبيه في ملف الإعدادات", _startupSettingsWarningAr, ToolTipIcon.Warning);
                 }
                 else
                 {
-                    MessageBox.Show(this, _startupSettingsWarningAr, "تنبيه: مشكلة في قراءة ملف الإعدادات", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show(
+                        this,
+                        _startupSettingsWarningAr,
+                        "تنبيه: مشكلة في قراءة ملف الإعدادات",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning,
+                        MessageBoxDefaultButton.Button1,
+                        MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);
                 }
             }
-            else if (_hotkeyStatus is { Enabled: true, Registered: false } && !string.IsNullOrWhiteSpace(_hotkeyStatus.ErrorMessageAr))
+            else if (_hotkeyConflictWarnings.Count > 0)
             {
-                _logger.Append("الاختصار العالمي", "تسجيل الاختصار العالمي", false, _hotkeyStatus.ErrorMessageAr);
-                SetStatusAndAnnounce(_hotkeyStatus.ErrorMessageAr, urgent: true);
-                if (startMinimized)
+                var warn = string.Join(" | ", _hotkeyConflictWarnings);
+                _logger.Append("المجدول التلقائي", "تسجيل الاختصارات العالمية", false, warn);
+                SetStatusAndAnnounce(warn, urgent: true);
+                if (startMinimized && _trayIcon.Visible)
                 {
-                    _trayIcon.ShowBalloonTip(4500, "تعذر تسجيل الاختصار العالمي", _hotkeyStatus.ErrorMessageAr, ToolTipIcon.Warning);
+                    _trayIcon.ShowBalloonTip(4500, "تعارض في اختصار عالمي", warn, ToolTipIcon.Warning);
                 }
             }
 
@@ -393,36 +401,250 @@ public sealed class MainForm : Form
 
         FormClosing += (_, e) =>
         {
-            if (!_allowRealClose && _settings.MinimizeToTrayOnClose && e.CloseReason == CloseReason.UserClosing)
+            // تبقى في صينية النظام عند الإغلاق فقط إذا كانت هناك مهام مجدولة/تلقائية مفعّلة
+            if (!_allowRealClose && e.CloseReason == CloseReason.UserClosing && HasAnyEnabledScheduledRule())
             {
                 e.Cancel = true;
                 Hide();
-                var trayTip = _hotkeyStatus is { Enabled: true, Registered: true }
-                    ? $"ما زالت الأداة تعمل في الخلفية بجوار الساعة لمتابعة المجدول والاختصار العالمي {_hotkeyStatus.ConfiguredSpec.DisplayText}."
-                    : "ما زالت الأداة تعمل في الخلفية بجوار الساعة لمتابعة المجدول.";
-                _trayIcon.ShowBalloonTip(2500, "أداة صيانة النظام", trayTip, ToolTipIcon.Info);
+                RebuildTrayIconState();
+                int activeCount = _settings.ScheduledRules.Count(r => r.IsEnabled);
+                _trayIcon.ShowBalloonTip(
+                    2500,
+                    "المهام المجدولة — أداة صيانة النظام",
+                    $"تستمر المهام المجدولة المفعّلة ({activeCount}) بالعمل عبر صينية النظام؛ اضغط الزر الأيمن على الأيقونة لفتح الأداة أو تعطيل أي مهمة.",
+                    ToolTipIcon.Info);
+                return;
             }
-            else
+
+            if (_dellBiosPanel != null && _dellBiosPanel.HasUnsavedChanges && !_dellBiosPanel.ConfirmLeaveIfUnsaved(this))
             {
-                if (_dellBiosPanel != null && _dellBiosPanel.HasUnsavedChanges && !_dellBiosPanel.ConfirmLeaveIfUnsaved(this))
-                {
-                    e.Cancel = true;
-                    return;
-                }
-
-                if (_driversPanel.IsBusy && !_driversPanel.ConfirmCloseIfBusy(this))
-                {
-                    e.Cancel = true;
-                    return;
-                }
-
-                UnregisterGlobalRamHotkey();
-                _silentRefreshTimer.Stop();
-                _autoRamMonitorTimer.Stop();
-                _trayIcon.Visible = false;
-                _trayIcon.Dispose();
+                e.Cancel = true;
+                return;
             }
+
+            if (_driversPanel.IsBusy && !_driversPanel.ConfirmCloseIfBusy(this))
+            {
+                e.Cancel = true;
+                return;
+            }
+
+            UnregisterAllRuleHotkeys();
+            _silentRefreshTimer.Stop();
+            _silentRefreshTimer.Dispose();
+            _ramRuleMonitorTimer.Stop();
+            _ramRuleMonitorTimer.Dispose();
+            _trayIcon.Visible = false;
+            _trayIcon.Dispose();
+            _trayMenu.Dispose();
         };
+    }
+
+    private bool HasAnyEnabledScheduledRule() => _settings.ScheduledRules.Any(r => r.IsEnabled);
+
+    private void OnScheduledRulesChanged()
+    {
+        SyncRuleGlobalHotkeys();
+        RebuildTrayIconState();
+        _schedulerPanel.RefreshAllViews();
+        _shortcutsHint.Text = BuildShortcutsHintText();
+        if (_activeSectionIndex == 0 && IsHandleCreated)
+        {
+            _ = _dashboardPanel.RefreshSummaryAsync(announce: false);
+        }
+    }
+
+    private void RebuildTrayIconState()
+    {
+        var enabledRules = _settings.ScheduledRules.Where(r => r.IsEnabled).ToList();
+        _trayMenu.Items.Clear();
+
+        if (enabledRules.Count == 0)
+        {
+            _trayIcon.Visible = false;
+            return;
+        }
+
+        _trayMenu.Items.Add("فتح أداة صيانة النظام", null, (_, _) => RestoreFromTray());
+        _trayMenu.Items.Add(new ToolStripSeparator());
+
+        foreach (var rule in enabledRules)
+        {
+            var capturedRule = rule;
+            _trayMenu.Items.Add(
+                $"إنهاء وتعطيل المهمة المجدولة: {capturedRule.Name}",
+                null,
+                async (_, _) => await DisableRuleFromTrayAsync(capturedRule));
+        }
+
+        var tipText = enabledRules.Count == 1
+            ? $"مهمة مجدولة: {enabledRules[0].Name}"
+            : $"المهام المجدولة ({enabledRules.Count}) — أداة صيانة النظام";
+
+        // الحد الأقصى المسموح به في WinForms لـ NotifyIcon.Text هو 63 حرفاً
+        _trayIcon.Text = tipText.Length > 63 ? tipText[..60] + "..." : tipText;
+        _trayIcon.Visible = true;
+    }
+
+    private async Task DisableRuleFromTrayAsync(ScheduledTaskRule rule)
+    {
+        rule.IsEnabled = false;
+        _settingsStore.Save(_settings);
+
+        var exePath = Environment.ProcessPath ?? Application.ExecutablePath;
+        await _schedulerService.SyncRuleToWindowsAsync(rule, exePath, _settingsStore.DataDirectory);
+        await _schedulerService.SyncBackgroundTrayAutoStartAsync(_settings, exePath);
+
+        var msg = $"تم تعطيل المهمة المجدولة ({rule.Name}) — تبقى محفوظة داخل الأداة حتى تعيد تشغيلها.";
+        _logger.Append("صينية النظام", $"تعطيل مهمة: {rule.Name}", true, msg);
+
+        OnScheduledRulesChanged();
+
+        if (!HasAnyEnabledScheduledRule() && !Visible)
+        {
+            // لم تبقَ أي مهمة مفعّلة والنافذة مغلقة: تُغلق عملية الخلفية تماماً
+            _allowRealClose = true;
+            Close();
+            return;
+        }
+
+        if (_trayIcon.Visible && !Visible)
+        {
+            _trayIcon.ShowBalloonTip(2500, "المهام المجدولة", msg, ToolTipIcon.Info);
+        }
+        else if (Visible)
+        {
+            SetStatusAndAnnounce(msg, urgent: false);
+        }
+    }
+
+    private void UnregisterAllRuleHotkeys()
+    {
+        if (!OperatingSystem.IsWindows() || !IsHandleCreated)
+        {
+            _registeredRuleHotkeys.Clear();
+            _registeredHotkeysHandle = IntPtr.Zero;
+            return;
+        }
+
+        foreach (var id in _registeredRuleHotkeys.Keys)
+        {
+            WindowsNative.UnregisterHotKey(Handle, id);
+        }
+
+        _registeredRuleHotkeys.Clear();
+        _registeredHotkeysHandle = IntPtr.Zero;
+    }
+
+    /// <summary>
+    /// يزامن الاختصارات العالمية الخاصة بالمهام المفعّلة (OnGlobalHotkey) مع التحقق الذكي:
+    /// إذا كانت الأداة نفسها قد سجّلت نفس الاختصارات بالفعل على نفس النافذة، لا تعيد تسجيلها ولا تُظهر تعارضاً وهمياً.
+    /// </summary>
+    private void SyncRuleGlobalHotkeys()
+    {
+        _hotkeyConflictWarnings.Clear();
+
+        if (!OperatingSystem.IsWindows() || !IsHandleCreated)
+            return;
+
+        var desiredRules = _settings.ScheduledRules
+            .Where(r => r.IsEnabled && r.Frequency == ScheduleFrequency.OnGlobalHotkey)
+            .ToList();
+
+        var desiredEntries = new List<(ScheduledTaskRule Rule, GlobalHotkeySpec Spec)>();
+        foreach (var rule in desiredRules)
+        {
+            if (GlobalHotkeyHelper.TryCreateSpec(rule.HotkeyCtrl, rule.HotkeyAlt, rule.HotkeyShift, rule.HotkeyKey, out var spec, out _) && spec != null)
+            {
+                desiredEntries.Add((rule, spec));
+            }
+        }
+
+        // التحقق الذكي: إذا كانت نفس الاختصارات مسجّلة لدينا بالفعل على نفس Handle، نبقيها دون إعادة تسجيل
+        if (_registeredHotkeysHandle == Handle &&
+            _registeredRuleHotkeys.Count == desiredEntries.Count)
+        {
+            bool allAlreadyRegistered = true;
+            foreach (var (rule, spec) in desiredEntries)
+            {
+                bool found = _registeredRuleHotkeys.Values.Any(v =>
+                    v.Rule.Id.Equals(rule.Id, StringComparison.OrdinalIgnoreCase) &&
+                    v.Spec.Equals(spec));
+                if (!found)
+                {
+                    allAlreadyRegistered = false;
+                    break;
+                }
+            }
+
+            if (allAlreadyRegistered)
+            {
+                _shortcutsHint.Text = BuildShortcutsHintText();
+                return;
+            }
+        }
+
+        UnregisterAllRuleHotkeys();
+
+        int nextId = RuleHotkeyIdBase;
+        var seenSpecs = new HashSet<GlobalHotkeySpec>();
+        foreach (var (rule, spec) in desiredEntries)
+        {
+            if (!seenSpecs.Add(spec))
+            {
+                _hotkeyConflictWarnings.Add($"الاختصار ({spec.DisplayText}) مكرر في أكثر من مهمة داخل المجدول ({rule.Name}).");
+                continue;
+            }
+
+            int id = nextId++;
+            var reg = GlobalHotkeyHelper.RegisterWithConflictDetection(
+                true,
+                spec,
+                (mods, vk) => WindowsNative.RegisterHotKey(Handle, id, mods, vk),
+                () => WindowsNative.UnregisterHotKey(Handle, id));
+
+            if (reg.Registered)
+            {
+                _registeredRuleHotkeys[id] = (rule, spec);
+            }
+            else if (!string.IsNullOrWhiteSpace(reg.ErrorMessageAr))
+            {
+                _hotkeyConflictWarnings.Add($"المهمة ({rule.Name}): {reg.ErrorMessageAr}");
+            }
+        }
+
+        _registeredHotkeysHandle = _registeredRuleHotkeys.Count > 0 ? Handle : IntPtr.Zero;
+        _shortcutsHint.Text = BuildShortcutsHintText();
+    }
+
+    private string BuildActiveHotkeysSummary()
+    {
+        if (_registeredRuleHotkeys.Count == 0)
+        {
+            return _hotkeyConflictWarnings.Count > 0
+                ? string.Join(" | ", _hotkeyConflictWarnings)
+                : string.Empty;
+        }
+
+        var parts = _registeredRuleHotkeys.Values.Select(v => $"{v.Spec.DisplayText} ({v.Rule.Name})");
+        var text = $"اختصارات عالمية نشطة: {string.Join("، ", parts)}";
+        if (_hotkeyConflictWarnings.Count > 0)
+        {
+            text += $" | تنبيه: {string.Join("؛ ", _hotkeyConflictWarnings)}";
+        }
+        return text;
+    }
+
+    private string BuildShortcutsHintText()
+    {
+        var rangeText = _sections.Length >= 10
+            ? "Alt+1..9 و Alt+0"
+            : $"Alt+1..{_sections.Length}";
+
+        var hotkeyLine = _registeredRuleHotkeys.Count > 0
+            ? $"اختصار عالمي: {string.Join("، ", _registeredRuleHotkeys.Values.Select(v => v.Spec.DisplayText))}"
+            : "الاختصار العالمي: يُضاف من المجدول";
+
+        return $"اختصارات سريعة:\nEnter / مسافة: فتح القسم\nF6: تبديل القائمة والمحتوى\n{rangeText}: فتح قسم مباشر\nCtrl+Shift+R: حالة الرام\n{hotkeyLine}";
     }
 
     private async Task CheckStartupUpdatesAsync(bool startMinimized)
@@ -436,9 +658,12 @@ public sealed class MainForm : Form
 
         if (startMinimized || !Visible)
         {
-            _trayIcon.ShowBalloonTip(3500, "تحديث جديد متاح",
-                $"يتوفر الإصدار {result.LatestTag} من أداة صيانة النظام. افتح الأداة ثم «حول» لتنزيله.",
-                ToolTipIcon.Info);
+            if (_trayIcon.Visible)
+            {
+                _trayIcon.ShowBalloonTip(3500, "تحديث جديد متاح",
+                    $"يتوفر الإصدار {result.LatestTag} من أداة صيانة النظام. افتح الأداة ثم «حول» لتنزيله.",
+                    ToolTipIcon.Info);
+            }
             return;
         }
 
@@ -462,83 +687,17 @@ public sealed class MainForm : Form
 
     protected override void WndProc(ref Message m)
     {
-        if (m.Msg == WindowsNative.WmHotKey && m.WParam.ToInt32() == GlobalRamHotkeyId)
+        if (m.Msg == WindowsNative.WmHotKey)
         {
-            _ = RunQuickTrayRamOptimizeAsync(announceViaNvda: true);
-            return;
+            int id = m.WParam.ToInt32();
+            if (_registeredRuleHotkeys.TryGetValue(id, out var entry))
+            {
+                _ = ExecuteBackgroundRuleAsync(entry.Rule, source: $"الاختصار العالمي ({entry.Spec.DisplayText})");
+                return;
+            }
         }
 
         base.WndProc(ref m);
-    }
-
-    private void UnregisterGlobalRamHotkey()
-    {
-        if (!OperatingSystem.IsWindows() || !IsHandleCreated || !_hotkeyRegistered)
-            return;
-
-        WindowsNative.UnregisterHotKey(Handle, GlobalRamHotkeyId);
-        _hotkeyRegistered = false;
-    }
-
-    private GlobalHotkeyRegistrationResult ConfigureGlobalRamHotkey()
-    {
-        var desiredSpec = GlobalHotkeyHelper.FromSettings(_settings);
-
-        if (!OperatingSystem.IsWindows() || !IsHandleCreated)
-        {
-            _hotkeyStatus = new GlobalHotkeyRegistrationResult
-            {
-                Enabled = _settings.GlobalRamHotkeyEnabled,
-                Registered = false,
-                ConfiguredSpec = desiredSpec,
-                StatusSummaryAr = _settings.GlobalRamHotkeyEnabled
-                    ? $"الاختصار العالمي لتقليص الرام ({desiredSpec.DisplayText}): لم يُسجَّل بعد."
-                    : $"الاختصار العالمي لتقليص الرام ({desiredSpec.DisplayText}): متوقف."
-            };
-            UpdateHotkeyDependentUi();
-            return _hotkeyStatus;
-        }
-
-        UnregisterGlobalRamHotkey();
-
-        _hotkeyStatus = GlobalHotkeyHelper.RegisterWithConflictDetection(
-            _settings.GlobalRamHotkeyEnabled,
-            desiredSpec,
-            (mods, vk) => WindowsNative.RegisterHotKey(Handle, GlobalRamHotkeyId, mods, vk),
-            () => WindowsNative.UnregisterHotKey(Handle, GlobalRamHotkeyId));
-
-        _hotkeyRegistered = _hotkeyStatus.Registered;
-        UpdateHotkeyDependentUi();
-        return _hotkeyStatus;
-    }
-
-    private void UpdateHotkeyDependentUi()
-    {
-        _shortcutsHint.Text = BuildShortcutsHintText(_hotkeyStatus);
-        _trayQuickRamMenuItem.Text = BuildTrayQuickRamMenuText(_hotkeyStatus);
-        if (_activeSectionIndex == 0 && IsHandleCreated)
-        {
-            _ = _dashboardPanel.RefreshSummaryAsync(announce: false);
-        }
-    }
-
-    private string BuildShortcutsHintText(GlobalHotkeyRegistrationResult status)
-    {
-        var hotkeyLine = status switch
-        {
-            { Enabled: false } => "الاختصار العالمي: متوقف",
-            { Registered: true } => $"{status.ConfiguredSpec.DisplayText}: تقليص الرام العالمي",
-            _ => $"{status.ConfiguredSpec.DisplayText}: لم يُسجَّل (تعارض)"
-        };
-
-        return $"اختصارات سريعة:\nEnter / مسافة: فتح القسم\nF6: تبديل القائمة والمحتوى\nAlt+1..{_sections.Length}: فتح قسم مباشر\nCtrl+Shift+R: حالة الرام\n{hotkeyLine}";
-    }
-
-    private static string BuildTrayQuickRamMenuText(GlobalHotkeyRegistrationResult status)
-    {
-        return status is { Enabled: true, Registered: true }
-            ? $"تقليص الرام السريع الآن ({status.ConfiguredSpec.DisplayText})"
-            : "تقليص الرام السريع الآن";
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -552,6 +711,7 @@ public sealed class MainForm : Form
         if (keyData == (Keys.Alt | Keys.D7)) { SwitchSection(6); return true; }
         if (keyData == (Keys.Alt | Keys.D8)) { SwitchSection(7); return true; }
         if (keyData == (Keys.Alt | Keys.D9)) { SwitchSection(8); return true; }
+        if (keyData == (Keys.Alt | Keys.D0)) { SwitchSection(9); return true; }
 
         if (keyData == (Keys.Alt | Keys.Right) || keyData == Keys.Escape)
         {
@@ -657,21 +817,32 @@ public sealed class MainForm : Form
             NvdaHelper.Announce(this, $"تم فتح قسم: {target.AccessibleName}");
         }
 
-        if (index == 0)
+        try
         {
-            await _dashboardPanel.RefreshSummaryAsync(announce: false);
+            if (index == 0)
+            {
+                await _dashboardPanel.RefreshSummaryAsync(announce: false);
+            }
+            else if (index == 2)
+            {
+                _ramPanel.RefreshRamAndProcesses(announce: false);
+            }
+            else if (index == _dellBiosSectionIndex && _dellBiosPanel != null)
+            {
+                await _dellBiosPanel.EnsureLoadedAsync();
+            }
+            else if (index == _schedulerSectionIndex)
+            {
+                _schedulerPanel.RefreshAllViews();
+            }
+            else if (index == _settingsSectionIndex)
+            {
+                _settingsPanel.LoadSettingsIntoControls();
+            }
         }
-        else if (index == 2)
+        catch (Exception ex)
         {
-            _ramPanel.RefreshRamAndProcesses(announce: false);
-        }
-        else if (index == _dellBiosSectionIndex && _dellBiosPanel != null)
-        {
-            await _dellBiosPanel.EnsureLoadedAsync();
-        }
-        else if (index == _settingsSectionIndex)
-        {
-            _settingsPanel.RefreshAllViews();
+            SetStatusAndAnnounce($"تعذر تحديث بيانات القسم: {ex.Message}", urgent: true);
         }
     }
 
@@ -708,10 +879,15 @@ public sealed class MainForm : Form
         {
             SetStatusAndAnnounce("تحتفظ أداة بايوس ديل بالنتائج المحفوظة؛ لإعادة الفحص اضغط زر «إعادة تحميل الإعدادات المتوافقة» في الشريط السفلي.", false);
         }
+        else if (_activeSectionIndex == _schedulerSectionIndex)
+        {
+            _schedulerPanel.RefreshAllViews();
+            SetStatusAndAnnounce("تم تحديث قائمة المهام المجدولة وسجل التنفيذ.", false);
+        }
         else if (_activeSectionIndex == _settingsSectionIndex)
         {
-            _settingsPanel.RefreshAllViews();
-            SetStatusAndAnnounce("تم تحديث الإعدادات والمجدول وسجل التنفيذ.", false);
+            _settingsPanel.LoadSettingsIntoControls();
+            SetStatusAndAnnounce("تم تحديث إعدادات الأداة.", false);
         }
         else if (_activeSectionIndex == _aboutSectionIndex)
         {
@@ -770,7 +946,6 @@ public sealed class MainForm : Form
             if (WindowState == FormWindowState.Minimized)
                 WindowState = FormWindowState.Normal;
 
-            // كسر قفل النافذة الأمامية (Foreground Lock) في ويندوز لضمان صعود النافذة للمقدمة
             bool prevTopMost = TopMost;
             TopMost = true;
             BringToFront();
@@ -796,68 +971,64 @@ public sealed class MainForm : Form
             BringToFrontCore();
     }
 
-    private async Task RunQuickTrayRamOptimizeAsync(bool announceViaNvda)
+    private async Task ExecuteBackgroundRuleAsync(ScheduledTaskRule rule, string source)
     {
-        var res = await _ramService.OptimizeRamAsync(new RamCleanOptions
-        {
-            TrimWorkingSets = true,
-            PurgeLowPriorityStandbyList = true
-        }, _settings.ExcludedRamProcesses);
-
-        var msg = $"تقليص الرام السريع لـ {res.TrimmedProcessCount} برنامج — الاستهلاك الفوري: من {ByteSizeFormatter.Format(res.BeforeUsedBytes)} إلى {ByteSizeFormatter.Format(res.AfterUsedBytes)} (أثر مؤقت).";
-        bool ok = res.WarningsAr.Count == 0;
-        if (!ok)
-        {
-            msg += $" | تنبيه: {string.Join("؛ ", res.WarningsAr)}";
-        }
-        _logger.Append("الاختصار العالمي", "تقليص الرام السريع", ok, msg);
+        var res = await _schedulerService.ExecuteRuleAsync(rule, _settings, source: source);
 
         if (Visible)
         {
             if (_activeSectionIndex == 0) await _dashboardPanel.RefreshSummaryAsync(announce: false);
             else if (_activeSectionIndex == 2) _ramPanel.RefreshRamStatusSilently();
+            else if (_activeSectionIndex == _schedulerSectionIndex) _schedulerPanel.RefreshAllViews();
         }
-        else
+        else if (_trayIcon.Visible && rule.NotifyOnCompletion)
         {
-            _trayIcon.ShowBalloonTip(2500, "أداة صيانة النظام", msg, ok ? ToolTipIcon.Info : ToolTipIcon.Warning);
+            _trayIcon.ShowBalloonTip(2500, $"المجدول التلقائي — {rule.Name}", res.MessageAr, res.Success ? ToolTipIcon.Info : ToolTipIcon.Warning);
         }
 
-        if (announceViaNvda)
+        if (rule.NotifyViaScreenReader)
         {
-            SetStatusAndAnnounce(msg, urgent: !ok);
+            SetStatusAndAnnounce(res.MessageAr, urgent: !res.Success);
         }
     }
 
-    private async Task CheckAutoRamThresholdAsync()
+    private bool _isCheckingRamRules;
+
+    private async Task CheckRamThresholdRulesAsync()
     {
-        if (!_settings.AutoRamOptimizeEnabled)
+        if (_isCheckingRamRules)
             return;
 
-        if ((DateTime.UtcNow - _lastAutoRamRunUtc).TotalMinutes < Math.Max(5, _settings.AutoRamCooldownMinutes))
-            return;
-
-        var status = _ramService.GetRamStatus();
-        if (status.UsagePercent < _settings.AutoRamThresholdPercent)
-            return;
-
-        _lastAutoRamRunUtc = DateTime.UtcNow;
-        var res = await _ramService.OptimizeRamAsync(new RamCleanOptions
+        _isCheckingRamRules = true;
+        try
         {
-            TrimWorkingSets = true,
-            PurgeLowPriorityStandbyList = true
-        }, _settings.ExcludedRamProcesses);
+            var ramRules = _settings.ScheduledRules
+                .Where(r => r.IsEnabled && r.Frequency == ScheduleFrequency.OnRamThreshold)
+                .ToList();
 
-        var msg = $"تقليص تلقائي للرام بعد تجاوز {status.UsagePercent:0.0}% ({res.TrimmedProcessCount} برنامج): من {ByteSizeFormatter.Format(res.BeforeUsedBytes)} إلى {ByteSizeFormatter.Format(res.AfterUsedBytes)} (أثر مؤقت).";
-        bool ok = res.WarningsAr.Count == 0;
-        if (!ok)
-        {
-            msg += $" | تنبيه: {string.Join("؛ ", res.WarningsAr)}";
+            if (ramRules.Count == 0)
+                return;
+
+            var status = _ramService.GetRamStatus();
+            var nowUtc = DateTime.UtcNow;
+
+            foreach (var rule in ramRules)
+            {
+                if (status.UsagePercent < Math.Clamp(rule.RamThresholdPercent, 50, 98))
+                    continue;
+
+                int cooldown = Math.Max(5, rule.RamCooldownMinutes);
+                if (_lastRamRuleRunUtc.TryGetValue(rule.Id, out var lastRun) &&
+                    (nowUtc - lastRun).TotalMinutes < cooldown)
+                    continue;
+
+                _lastRamRuleRunUtc[rule.Id] = nowUtc;
+                await ExecuteBackgroundRuleAsync(rule, source: $"المجدول التلقائي (تجاوز الرام {status.UsagePercent:0.0}%)");
+            }
         }
-        _logger.Append("المراقب التلقائي للرام", "تقليص تلقائي للرام", ok, msg);
-
-        if (_settings.AutoRamNotifyViaScreenReader)
+        finally
         {
-            SetStatusAndAnnounce(msg, urgent: !ok);
+            _isCheckingRamRules = false;
         }
     }
 }

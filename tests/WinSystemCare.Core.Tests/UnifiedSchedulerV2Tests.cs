@@ -1,0 +1,103 @@
+using WinSystemCare.Core.Models;
+using WinSystemCare.Core.Services;
+using Xunit;
+
+namespace WinSystemCare.Core.Tests;
+
+public class UnifiedSchedulerV2Tests
+{
+    [Fact]
+    public void MigrateLegacySettingsIfNeeded_ConvertsAutoRamHotkeyAndSystemScopeOnce()
+    {
+        var legacy = new AppSettings
+        {
+            MigratedToUnifiedRulesV2 = false,
+            RunScheduledTasksAsSystem = true,
+            AutoRamOptimizeEnabled = true,
+            AutoRamThresholdPercent = 85,
+            AutoRamCooldownMinutes = 20,
+            AutoRamNotifyViaScreenReader = true,
+            GlobalRamHotkeyEnabled = true,
+            GlobalRamHotkeyCtrl = true,
+            GlobalRamHotkeyAlt = true,
+            GlobalRamHotkeyShift = false,
+            GlobalRamHotkeyKey = "K",
+            ScheduledRules =
+            [
+                new ScheduledTaskRule
+                {
+                    Name = "تنظيف ليلي",
+                    Frequency = ScheduleFrequency.Daily,
+                    RunAsSystem = false
+                }
+            ]
+        };
+
+        bool migratedFirst = SettingsStore.MigrateLegacySettingsIfNeeded(legacy);
+        Assert.True(migratedFirst);
+        Assert.True(legacy.MigratedToUnifiedRulesV2);
+        Assert.Equal(3, legacy.ScheduledRules.Count);
+
+        var daily = Assert.Single(legacy.ScheduledRules, r => r.Frequency == ScheduleFrequency.Daily);
+        Assert.True(daily.RunAsSystem);
+
+        var ramRule = Assert.Single(legacy.ScheduledRules, r => r.Frequency == ScheduleFrequency.OnRamThreshold);
+        Assert.Equal(85, ramRule.RamThresholdPercent);
+        Assert.Equal(20, ramRule.RamCooldownMinutes);
+        Assert.True(ramRule.NotifyViaScreenReader);
+        Assert.False(ramRule.IsWindowsScheduledTask);
+
+        var hotkeyRule = Assert.Single(legacy.ScheduledRules, r => r.Frequency == ScheduleFrequency.OnGlobalHotkey);
+        Assert.Equal("Ctrl+Alt+K", hotkeyRule.GetHotkeyDisplayText());
+        Assert.False(hotkeyRule.IsWindowsScheduledTask);
+
+        // استدعاء الترحيل مرة ثانية لا يكرر المهام
+        bool migratedSecond = SettingsStore.MigrateLegacySettingsIfNeeded(legacy);
+        Assert.False(migratedSecond);
+        Assert.Equal(3, legacy.ScheduledRules.Count);
+    }
+
+    [Fact]
+    public void SystemScopeRule_WithUserOnlyActions_SplitsSystemAndPostLogonTasksAccurately()
+    {
+        var rule = new ScheduledTaskRule
+        {
+            Name = "تنظيف شامل",
+            Frequency = ScheduleFrequency.OnLogon,
+            RunAsSystem = true,
+            Actions = ScheduledActionFlags.CleanTempFiles |
+                      ScheduledActionFlags.FlushDns |
+                      ScheduledActionFlags.CleanBrowserCaches |
+                      ScheduledActionFlags.EmptyRecycleBin
+        };
+
+        Assert.True(rule.HasDeferredPostLogonActions);
+        Assert.Equal(ScheduledActionFlags.CleanTempFiles | ScheduledActionFlags.FlushDns, rule.GetSystemLevelActions());
+        Assert.Equal(ScheduledActionFlags.CleanBrowserCaches | ScheduledActionFlags.EmptyRecycleBin, rule.GetUserSessionOnlyActions());
+
+        var sysScript = SchedulerService.BuildRegisterTaskPowerShellScript(
+            rule,
+            @"C:\Program Files\WinSystemCare\WinSystemCare.exe",
+            runAsSystem: true,
+            dataDirectory: @"C:\Users\Firas\AppData\Local\WinSystemCare",
+            scopeFilter: ScheduledActionScopeFilter.SystemOnly);
+
+        Assert.Contains("NT AUTHORITY\\SYSTEM", sysScript);
+        Assert.Contains("--actions-scope system-only", sysScript);
+        Assert.Contains("-AtStartup", sysScript);
+
+        var postLogonScript = SchedulerService.BuildRegisterTaskPowerShellScript(
+            rule,
+            @"C:\Program Files\WinSystemCare\WinSystemCare.exe",
+            runAsSystem: false,
+            dataDirectory: null,
+            scopeFilter: ScheduledActionScopeFilter.UserOnly,
+            overrideTaskName: rule.GetWindowsPostLogonTaskName(),
+            forceAtLogonTrigger: true);
+
+        Assert.Contains("$env:USERNAME", postLogonScript);
+        Assert.Contains("--actions-scope user-only", postLogonScript);
+        Assert.Contains("-AtLogOn", postLogonScript);
+        Assert.Contains(rule.GetWindowsPostLogonTaskName(), postLogonScript);
+    }
+}

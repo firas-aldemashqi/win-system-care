@@ -123,6 +123,7 @@ public sealed class StorageAndSchedulerTests : IDisposable
 
         var settings = new AppSettings
         {
+            MigratedToUnifiedRulesV2 = true,
             AutoRamOptimizeEnabled = true,
             AutoRamThresholdPercent = 85,
             ExcludedRamProcesses = ["obs64"],

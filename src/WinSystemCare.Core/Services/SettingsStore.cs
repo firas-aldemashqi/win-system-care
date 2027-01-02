@@ -62,13 +62,18 @@ public sealed class SettingsStore
                     return fromBakResult;
                 }
 
-                var freshResult = new SettingsLoadResult { Settings = new AppSettings() };
+                var freshSettings = new AppSettings { MigratedToUnifiedRulesV2 = true };
+                var freshResult = new SettingsLoadResult { Settings = freshSettings };
                 LastLoadResult = freshResult;
                 return freshResult;
             }
 
             if (TryReadSettingsFile(SettingsFilePath, out var loaded, out var primaryError))
             {
+                if (MigrateLegacySettingsIfNeeded(loaded!))
+                {
+                    Save(loaded!);
+                }
                 var okResult = new SettingsLoadResult { Settings = loaded! };
                 LastLoadResult = okResult;
                 return okResult;
@@ -79,6 +84,10 @@ public sealed class SettingsStore
 
             if (File.Exists(BackupFilePath) && TryReadSettingsFile(BackupFilePath, out var backupSettings, out _))
             {
+                if (MigrateLegacySettingsIfNeeded(backupSettings!))
+                {
+                    Save(backupSettings!);
+                }
                 var recoveredResult = new SettingsLoadResult
                 {
                     Settings = backupSettings!,
@@ -95,7 +104,7 @@ public sealed class SettingsStore
 
             var failedResult = new SettingsLoadResult
             {
-                Settings = new AppSettings(),
+                Settings = new AppSettings { MigratedToUnifiedRulesV2 = true },
                 FellBackToDefaults = true,
                 CorruptedBackupPath = corruptCopyPath,
                 TechnicalDetails = primaryError,
@@ -140,9 +149,67 @@ public sealed class SettingsStore
             var json = File.ReadAllText(sourceFilePath);
             var imported = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions)
                 ?? throw new InvalidDataException("ملف الإعدادات غير صالح أو فارغ.");
+            MigrateLegacySettingsIfNeeded(imported);
             Save(imported);
             return imported;
         }
+    }
+
+    /// <summary>
+    /// يرحّل تلقائياً إعدادات الإصدارات السابقة (مراقب الرام التلقائي، الاختصار العالمي، ونطاق SYSTEM العام)
+    /// إلى مهام موحّدة داخل ScheduledRules حتى لا يفقد المستخدم أياً من إعداداته عند الترقية إلى v2.0.0.
+    /// </summary>
+    public static bool MigrateLegacySettingsIfNeeded(AppSettings settings)
+    {
+        if (settings.MigratedToUnifiedRulesV2)
+            return false;
+
+        if (settings.RunScheduledTasksAsSystem)
+        {
+            foreach (var r in settings.ScheduledRules.Where(r => r.IsWindowsScheduledTask))
+            {
+                r.RunAsSystem = true;
+            }
+        }
+
+        if (settings.AutoRamOptimizeEnabled &&
+            !settings.ScheduledRules.Any(r => r.Frequency == ScheduleFrequency.OnRamThreshold))
+        {
+            settings.ScheduledRules.Add(new ScheduledTaskRule
+            {
+                Name = "تحسين الرام التلقائي عند الامتلاء",
+                IsEnabled = true,
+                Actions = ScheduledActionFlags.OptimizeRamLight,
+                Frequency = ScheduleFrequency.OnRamThreshold,
+                RamThresholdPercent = Math.Clamp(settings.AutoRamThresholdPercent, 50, 98),
+                RamCooldownMinutes = Math.Max(5, settings.AutoRamCooldownMinutes),
+                NotifyViaScreenReader = settings.AutoRamNotifyViaScreenReader,
+                NotifyOnCompletion = false,
+                SkipOnBattery = false
+            });
+        }
+
+        if (settings.GlobalRamHotkeyEnabled &&
+            !settings.ScheduledRules.Any(r => r.Frequency == ScheduleFrequency.OnGlobalHotkey))
+        {
+            settings.ScheduledRules.Add(new ScheduledTaskRule
+            {
+                Name = "تقليص الرام السريع بالاختصار العالمي",
+                IsEnabled = true,
+                Actions = ScheduledActionFlags.OptimizeRamLight,
+                Frequency = ScheduleFrequency.OnGlobalHotkey,
+                HotkeyCtrl = settings.GlobalRamHotkeyCtrl,
+                HotkeyAlt = settings.GlobalRamHotkeyAlt,
+                HotkeyShift = settings.GlobalRamHotkeyShift,
+                HotkeyKey = string.IsNullOrWhiteSpace(settings.GlobalRamHotkeyKey) ? "M" : settings.GlobalRamHotkeyKey,
+                NotifyViaScreenReader = true,
+                NotifyOnCompletion = false,
+                SkipOnBattery = false
+            });
+        }
+
+        settings.MigratedToUnifiedRulesV2 = true;
+        return true;
     }
 
     private static bool TryReadSettingsFile(string path, out AppSettings? settings, out string? error)
