@@ -750,6 +750,52 @@ public sealed class MainForm : Form
         Activate();
     }
 
+    /// <summary>
+    /// تُستدعى عند محاولة المستخدم فتح الأداة مرة أخرى بينما توجد نسخة شغالة بالفعل
+    /// (سواء كانت ظاهرة أو مصغّرة في صينية النظام)، لإحضار النافذة الحالية دون تكرار الأداة.
+    /// </summary>
+    public void ActivateFromAnotherInstance(string? driverBackupFilePath = null)
+    {
+        if (IsDisposed || !IsHandleCreated)
+            return;
+
+        void BringToFrontCore()
+        {
+            if (IsDisposed)
+                return;
+
+            if (!Visible)
+                Show();
+
+            if (WindowState == FormWindowState.Minimized)
+                WindowState = FormWindowState.Normal;
+
+            // كسر قفل النافذة الأمامية (Foreground Lock) في ويندوز لضمان صعود النافذة للمقدمة
+            bool prevTopMost = TopMost;
+            TopMost = true;
+            BringToFront();
+            Activate();
+            TopMost = prevTopMost;
+
+            if (!string.IsNullOrWhiteSpace(driverBackupFilePath) && File.Exists(driverBackupFilePath))
+            {
+                const int driversSectionIdx = 5; // قسم «التعريفات»
+                _navList.SelectedIndex = driversSectionIdx;
+                ShowSection(driversSectionIdx, moveFocusToContent: true, announce: false);
+                _ = _driversPanel.OpenRestoreFromFileAsync(driverBackupFilePath);
+            }
+            else
+            {
+                NvdaHelper.Announce(this, "تم إحضار نافذة أداة صيانة النظام المفتوحة مسبقاً.");
+            }
+        }
+
+        if (InvokeRequired)
+            BeginInvoke((Action)BringToFrontCore);
+        else
+            BringToFrontCore();
+    }
+
     private async Task RunQuickTrayRamOptimizeAsync(bool announceViaNvda)
     {
         var res = await _ramService.OptimizeRamAsync(new RamCleanOptions
