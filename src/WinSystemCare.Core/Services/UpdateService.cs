@@ -12,19 +12,21 @@ public sealed class UpdateService
     public const string RepositoryOwner = "firas-aldemashqi";
     public const string RepositoryName = "win-system-care";
     public const string LatestReleaseApiUrl = $"https://api.github.com/repos/{RepositoryOwner}/{RepositoryName}/releases/latest";
+    public const string LatestReleaseWebUrl = $"https://github.com/{RepositoryOwner}/{RepositoryName}/releases/latest";
 
-    private static readonly HttpClient SharedHttpClient = CreateHttpClient();
+    private static readonly HttpClient SharedHttpClient = CreateHttpClient(allowAutoRedirect: true, timeout: TimeSpan.FromMinutes(10));
+    private static readonly HttpClient NoRedirectHttpClient = CreateHttpClient(allowAutoRedirect: false, timeout: TimeSpan.FromSeconds(25));
 
     public const string SetupInstallerAssetName = "WinSystemCare-Setup.exe";
     public const string LightSetupInstallerAssetName = "WinSystemCare-Light-Setup.exe";
     public const string PortableStandaloneAssetName = "WinSystemCare.exe";
     public const string PortableLightAssetName = "WinSystemCare-Light.exe";
 
-    private static HttpClient CreateHttpClient()
+    private static HttpClient CreateHttpClient(bool allowAutoRedirect, TimeSpan timeout)
     {
-        var client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
-        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("WinSystemCare", "1.7"));
-        client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+        var handler = new HttpClientHandler { AllowAutoRedirect = allowAutoRedirect };
+        var client = new HttpClient(handler) { Timeout = timeout };
+        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("WinSystemCare", "2.0"));
         return client;
     }
 
@@ -83,6 +85,85 @@ public sealed class UpdateService
         return mode is AppInstallMode.PortableLight or AppInstallMode.InstalledSetupLight;
     }
 
+    public static string GetPreferredAssetFileName(AppInstallMode installMode) => installMode switch
+    {
+        AppInstallMode.InstalledSetup => SetupInstallerAssetName,
+        AppInstallMode.InstalledSetupLight => LightSetupInstallerAssetName,
+        AppInstallMode.PortableLight => PortableLightAssetName,
+        _ => PortableStandaloneAssetName
+    };
+
+    public static string? ExtractTagFromReleaseRedirectUrl(string? redirectUrl)
+    {
+        if (string.IsNullOrWhiteSpace(redirectUrl))
+            return null;
+
+        const string marker = "/releases/tag/";
+        int idx = redirectUrl.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+        if (idx < 0)
+            return null;
+
+        var tail = redirectUrl[(idx + marker.Length)..].Trim();
+        int cut = tail.IndexOfAny(['?', '#', '/']);
+        if (cut >= 0)
+            tail = tail[..cut];
+
+        return string.IsNullOrWhiteSpace(tail) ? null : Uri.UnescapeDataString(tail);
+    }
+
+    public static UpdateCheckResult BuildDirectReleaseResult(
+        string tag,
+        Version currentVersion,
+        AppInstallMode installMode,
+        string? checksumText = null,
+        long assetSizeBytes = 0,
+        string? releaseNotes = null,
+        DateTime? publishedAt = null)
+    {
+        var cleanTag = tag.Trim();
+        var latestVersion = ParseTagToVersion(cleanTag);
+        var preferredFileName = GetPreferredAssetFileName(installMode);
+
+        string assetName = preferredFileName;
+        if (!string.IsNullOrWhiteSpace(checksumText) &&
+            string.IsNullOrWhiteSpace(ParseSha256ForFile(checksumText, preferredFileName)) &&
+            !string.IsNullOrWhiteSpace(ParseSha256ForFile(checksumText, PortableStandaloneAssetName)))
+        {
+            assetName = PortableStandaloneAssetName;
+        }
+
+        var encodedTag = Uri.EscapeDataString(cleanTag);
+        var releasePageUrl = $"https://github.com/{RepositoryOwner}/{RepositoryName}/releases/tag/{encodedTag}";
+        var downloadBase = $"https://github.com/{RepositoryOwner}/{RepositoryName}/releases/download/{encodedTag}";
+        var assetUrl = $"{downloadBase}/{assetName}";
+        var checksumUrl = $"{downloadBase}/SHA256SUMS.txt";
+
+        bool isNewer = latestVersion != null && CompareNormalizedVersions(latestVersion, currentVersion) > 0;
+        var msg = isNewer
+            ? $"يتوفر إصدار جديد ({cleanTag})! إصدارك الحالي هو {FormatVersion(currentVersion)}."
+            : $"أنت تستخدم أحدث إصدار بالفعل ({FormatVersion(currentVersion)}).";
+
+        return new UpdateCheckResult
+        {
+            Success = true,
+            IsUpdateAvailable = isNewer,
+            CurrentVersion = currentVersion,
+            LatestVersion = latestVersion,
+            LatestTag = cleanTag,
+            ReleaseTitle = $"أداة صيانة النظام {cleanTag}",
+            ReleaseNotes = !string.IsNullOrWhiteSpace(releaseNotes)
+                ? releaseNotes
+                : $"يتوفر الإصدار {cleanTag} جاهزاً للتنزيل والتثبيت التلقائي مع التحقق الكامل عبر SHA-256.",
+            PublishedAt = publishedAt,
+            ReleasePageUrl = releasePageUrl,
+            AssetFileName = assetName,
+            AssetDownloadUrl = assetUrl,
+            AssetSizeBytes = assetSizeBytes,
+            ChecksumFileUrl = checksumUrl,
+            MessageAr = msg
+        };
+    }
+
     public Task<UpdateCheckResult> CheckForUpdateAsync(
         Version currentVersion,
         bool isLightEdition,
@@ -94,6 +175,10 @@ public sealed class UpdateService
             cancellationToken);
     }
 
+    /// <summary>
+    /// يتحقق من وجود تحديثات في الخلفية عبر رابط GitHub المباشر (/releases/latest) الذي لا يخضع لحد 60 طلباً/ساعة
+    /// الخاص بـ api.github.com (فلا يظهر خطأ 403 أبداً)، مع جلب اختياري صامت لملاحظات الإصدار وحجم الملف.
+    /// </summary>
     public async Task<UpdateCheckResult> CheckForUpdateAsync(
         Version currentVersion,
         AppInstallMode installMode,
@@ -101,31 +186,54 @@ public sealed class UpdateService
     {
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get, LatestReleaseApiUrl);
-            using var resp = await SharedHttpClient.SendAsync(req, cancellationToken);
-
-            if (resp.StatusCode == System.Net.HttpStatusCode.NotFound)
+            var tag = await ResolveLatestTagViaWebRedirectAsync(cancellationToken);
+            if (!string.IsNullOrWhiteSpace(tag))
             {
-                return new UpdateCheckResult
+                var baseResult = BuildDirectReleaseResult(tag, currentVersion, installMode);
+                if (!baseResult.IsUpdateAvailable)
+                    return baseResult;
+
+                // إذا توفر إصدار أحدث: نقرأ SHA256SUMS.txt للتحقق من وجود ملف النسخة، ونحاول اختيارياً جلب ملاحظات الإصدار وحجم الملف
+                string? checksumText = null;
+                try
                 {
-                    Success = false,
-                    CurrentVersion = currentVersion,
-                    MessageAr = "لا توجد إصدارات منشورة في صفحة Releases بعد."
-                };
+                    if (!string.IsNullOrWhiteSpace(baseResult.ChecksumFileUrl))
+                        checksumText = await SharedHttpClient.GetStringAsync(baseResult.ChecksumFileUrl, cancellationToken);
+                }
+                catch
+                {
+                    // سيُعاد التحقق من SHA256SUMS.txt عند التنزيل الفعلي
+                }
+
+                // محاولة اختيارية صامتة لجلب ملاحظات الإصدار وحجمه من API (بمهلة قصيرة، وإن أعاد 403 نتجاهله تماماً دون أي خطأ)
+                var apiEnriched = await TryFetchOptionalApiMetadataAsync(currentVersion, installMode, cancellationToken);
+                if (apiEnriched is { Success: true } &&
+                    apiEnriched.LatestTag.Equals(tag, StringComparison.OrdinalIgnoreCase))
+                {
+                    return apiEnriched;
+                }
+
+                var enriched = BuildDirectReleaseResult(tag, currentVersion, installMode, checksumText);
+                long probedSize = await TryProbeContentLengthAsync(enriched.AssetDownloadUrl, cancellationToken);
+                if (probedSize > 0)
+                {
+                    return BuildDirectReleaseResult(tag, currentVersion, installMode, checksumText, assetSizeBytes: probedSize);
+                }
+
+                return enriched;
             }
 
-            if (!resp.IsSuccessStatusCode)
-            {
-                return new UpdateCheckResult
-                {
-                    Success = false,
-                    CurrentVersion = currentVersion,
-                    MessageAr = $"تعذر الاتصال بخادم التحديثات (رمز الحالة: {(int)resp.StatusCode})."
-                };
-            }
+            // احتياطي ثانوي عبر API فقط في حال لم يُرجع رابط الويب تحويلاً
+            var apiFallback = await TryFetchOptionalApiMetadataAsync(currentVersion, installMode, cancellationToken);
+            if (apiFallback != null)
+                return apiFallback;
 
-            var json = await resp.Content.ReadAsStringAsync(cancellationToken);
-            return ParseLatestReleaseJson(json, currentVersion, installMode);
+            return new UpdateCheckResult
+            {
+                Success = false,
+                CurrentVersion = currentVersion,
+                MessageAr = "تعذر تحديد أحدث إصدار من GitHub حالياً؛ يرجى التحقق من اتصال الإنترنت والمحاولة مجدداً."
+            };
         }
         catch (TaskCanceledException)
         {
@@ -144,6 +252,84 @@ public sealed class UpdateService
                 CurrentVersion = currentVersion,
                 MessageAr = $"تعذر التحقق من التحديثات (تحقق من اتصال الإنترنت): {ex.Message}"
             };
+        }
+    }
+
+    private static async Task<string?> ResolveLatestTagViaWebRedirectAsync(CancellationToken cancellationToken)
+    {
+        // محاولة أولى خفيفة بـ HEAD، ثم GET فقط لالتقاط ترويسة Location إذا لم يدعم الوسيط HEAD
+        HttpMethod[] methods = [HttpMethod.Head, HttpMethod.Get];
+        foreach (var method in methods)
+        {
+            try
+            {
+                using var req = new HttpRequestMessage(method, LatestReleaseWebUrl);
+                using var resp = await NoRedirectHttpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+
+                var location = resp.Headers.Location?.ToString();
+                var tag = ExtractTagFromReleaseRedirectUrl(location);
+                if (!string.IsNullOrWhiteSpace(tag))
+                    return tag;
+
+                var finalUri = resp.RequestMessage?.RequestUri?.ToString();
+                tag = ExtractTagFromReleaseRedirectUrl(finalUri);
+                if (!string.IsNullOrWhiteSpace(tag))
+                    return tag;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                // نجرب الطريقة التالية
+            }
+        }
+
+        return null;
+    }
+
+    private static async Task<UpdateCheckResult?> TryFetchOptionalApiMetadataAsync(
+        Version currentVersion,
+        AppInstallMode installMode,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            linkedCts.CancelAfter(TimeSpan.FromSeconds(5));
+
+            using var req = new HttpRequestMessage(HttpMethod.Get, LatestReleaseApiUrl);
+            req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+            using var resp = await SharedHttpClient.SendAsync(req, linkedCts.Token);
+            if (!resp.IsSuccessStatusCode)
+                return null;
+
+            var json = await resp.Content.ReadAsStringAsync(linkedCts.Token);
+            return ParseLatestReleaseJson(json, currentVersion, installMode);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static async Task<long> TryProbeContentLengthAsync(string url, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+            return 0;
+
+        try
+        {
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            linkedCts.CancelAfter(TimeSpan.FromSeconds(6));
+            using var req = new HttpRequestMessage(HttpMethod.Head, url);
+            using var resp = await SharedHttpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, linkedCts.Token);
+            return resp.IsSuccessStatusCode ? (resp.Content.Headers.ContentLength ?? 0) : 0;
+        }
+        catch
+        {
+            return 0;
         }
     }
 

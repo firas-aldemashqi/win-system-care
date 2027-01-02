@@ -203,4 +203,33 @@ public sealed class UpdateServiceTests
             try { Directory.Delete(tempDir, recursive: true); } catch { }
         }
     }
+
+    [Fact]
+    public void ExtractTagFromReleaseRedirectUrl_AndBuildDirectReleaseResult_WorkWithoutGitHubApi()
+    {
+        Assert.Equal("v2.0.2", UpdateService.ExtractTagFromReleaseRedirectUrl(
+            "https://github.com/firas-aldemashqi/win-system-care/releases/tag/v2.0.2"));
+        Assert.Equal("v2.0.2", UpdateService.ExtractTagFromReleaseRedirectUrl(
+            "/firas-aldemashqi/win-system-care/releases/tag/v2.0.2?foo=bar"));
+        Assert.Null(UpdateService.ExtractTagFromReleaseRedirectUrl("https://github.com/firas-aldemashqi/win-system-care/releases"));
+
+        var res = UpdateService.BuildDirectReleaseResult(
+            "v2.0.2",
+            new Version(2, 0, 1),
+            AppInstallMode.InstalledSetupLight);
+
+        Assert.True(res.Success);
+        Assert.True(res.IsUpdateAvailable);
+        Assert.Equal("v2.0.2", res.LatestTag);
+        Assert.Equal("WinSystemCare-Light-Setup.exe", res.AssetFileName);
+        Assert.Equal("https://github.com/firas-aldemashqi/win-system-care/releases/download/v2.0.2/WinSystemCare-Light-Setup.exe", res.AssetDownloadUrl);
+        Assert.Equal("https://github.com/firas-aldemashqi/win-system-care/releases/download/v2.0.2/SHA256SUMS.txt", res.ChecksumFileUrl);
+
+        var upToDate = UpdateService.BuildDirectReleaseResult(
+            "v2.0.2",
+            new Version(2, 0, 2),
+            AppInstallMode.InstalledSetupLight);
+        Assert.True(upToDate.Success);
+        Assert.False(upToDate.IsUpdateAvailable);
+    }
 }
