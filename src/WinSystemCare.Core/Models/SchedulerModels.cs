@@ -29,7 +29,8 @@ public enum ScheduledActionFlags
     OptimizeRamLight = 1 << 4,
     OptimizeRamDeep = 1 << 5,
     OptimizeDrives = 1 << 6,
-    FlushDns = 1 << 7
+    FlushDns = 1 << 7,
+    CloseHungOrOpenApp = 1 << 8
 }
 
 public sealed class ScheduledTasksExportPackage
@@ -47,7 +48,7 @@ public sealed class ScheduledTaskRule
     /// العمليات المرتبطة بجلسة المستخدم الحالي والتي لا يمكن تنفيذها بشكل موثوق قبل تسجيل الدخول (مثل متصفحات المستخدم وسلة محذوفاته).
     /// </summary>
     public const ScheduledActionFlags UserSessionOnlyActionsMask =
-        ScheduledActionFlags.CleanBrowserCaches | ScheduledActionFlags.EmptyRecycleBin;
+        ScheduledActionFlags.CleanBrowserCaches | ScheduledActionFlags.EmptyRecycleBin | ScheduledActionFlags.CloseHungOrOpenApp;
 
     public string Id { get; init; } = Guid.NewGuid().ToString("N")[..12];
     public string Name { get; set; } = string.Empty;
@@ -72,11 +73,14 @@ public sealed class ScheduledTaskRule
     public int RamCooldownMinutes { get; set; } = 15;
     public bool NotifyViaScreenReader { get; set; } = false;
 
-    // إعدادات مشغّل الاختصار العالمي (OnGlobalHotkey)
+    // إعدادات الاختصار العالمي المستقل (يعمل مع أي جدول زمني أو بدونه)
+    public bool HasGlobalHotkey { get; set; } = false;
     public bool HotkeyCtrl { get; set; } = true;
     public bool HotkeyAlt { get; set; } = true;
     public bool HotkeyShift { get; set; } = false;
     public string HotkeyKey { get; set; } = "M";
+
+    public bool HasEffectiveGlobalHotkey => HasGlobalHotkey || Frequency == ScheduleFrequency.OnGlobalHotkey;
 
     public bool SkipOnBattery { get; set; } = true;
     public bool OnlyWhenIdle { get; set; } = false;
@@ -126,19 +130,31 @@ public sealed class ScheduledTaskRule
             : "مستوى النظام (SYSTEM)";
     }
 
-    public string GetFrequencySummaryAr() => Frequency switch
+    public string GetFrequencySummaryAr()
     {
-        ScheduleFrequency.Daily => $"يومياً الساعة {Hour:00}:{Minute:00}",
-        ScheduleFrequency.Weekly => $"أسبوعياً ({string.Join("، ", WeeklyDays.Select(DayToArabic))}) الساعة {Hour:00}:{Minute:00}",
-        ScheduleFrequency.Monthly => $"شهرياً يوم {DayOfMonth} الساعة {Hour:00}:{Minute:00}",
-        ScheduleFrequency.EveryXHours => $"كل {Math.Max(1, IntervalHours)} ساعات",
-        ScheduleFrequency.OnLogon => RunAsSystem
-            ? $"عند إقلاع النظام (بعد {Math.Max(0, LogonDelayMinutes)} دقائق)"
-            : $"عند تسجيل الدخول (بعد {Math.Max(0, LogonDelayMinutes)} دقائق)",
-        ScheduleFrequency.OnRamThreshold => $"عند تجاوز الرام {Math.Clamp(RamThresholdPercent, 50, 98)}% (مهلة {Math.Max(5, RamCooldownMinutes)} د)",
-        ScheduleFrequency.OnGlobalHotkey => $"عند ضغط الاختصار ({GetHotkeyDisplayText()})",
-        _ => "غير محدد"
-    };
+        var baseText = Frequency switch
+        {
+            ScheduleFrequency.Daily => $"يومياً الساعة {Hour:00}:{Minute:00}",
+            ScheduleFrequency.Weekly => $"أسبوعياً ({string.Join("، ", WeeklyDays.Select(DayToArabic))}) الساعة {Hour:00}:{Minute:00}",
+            ScheduleFrequency.Monthly => $"شهرياً يوم {DayOfMonth} الساعة {Hour:00}:{Minute:00}",
+            ScheduleFrequency.EveryXHours => $"كل {Math.Max(1, IntervalHours)} ساعات",
+            ScheduleFrequency.OnLogon => RunAsSystem
+                ? $"عند إقلاع النظام (بعد {Math.Max(0, LogonDelayMinutes)} دقائق)"
+                : $"عند تسجيل الدخول (بعد {Math.Max(0, LogonDelayMinutes)} دقائق)",
+            ScheduleFrequency.OnRamThreshold => $"عند تجاوز الرام {Math.Clamp(RamThresholdPercent, 50, 98)}% (مهلة {Math.Max(5, RamCooldownMinutes)} د)",
+            ScheduleFrequency.OnGlobalHotkey => HasEffectiveGlobalHotkey
+                ? $"بالاختصار فقط ({GetHotkeyDisplayText()})"
+                : "بدون جدول زمني (يدوي فقط)",
+            _ => "غير محدد"
+        };
+
+        if (Frequency != ScheduleFrequency.OnGlobalHotkey && HasEffectiveGlobalHotkey)
+        {
+            return $"{baseText} | اختصار: {GetHotkeyDisplayText()}";
+        }
+
+        return baseText;
+    }
 
     public string GetActionsSummaryAr() => FormatActionsSummaryAr(Actions);
 
@@ -153,6 +169,7 @@ public sealed class ScheduledTaskRule
         if (flags.HasFlag(ScheduledActionFlags.OptimizeRamDeep)) list.Add("تحسين الرام العميق");
         if (flags.HasFlag(ScheduledActionFlags.OptimizeDrives)) list.Add("تحسين سرعة الأقراص");
         if (flags.HasFlag(ScheduledActionFlags.FlushDns)) list.Add("إنعاش اتصال الإنترنت");
+        if (flags.HasFlag(ScheduledActionFlags.CloseHungOrOpenApp)) list.Add("إغلاق البرامج العالقة / المفتوحة");
         return list.Count == 0 ? "لم يتم اختيار مهام" : string.Join(" + ", list);
     }
 

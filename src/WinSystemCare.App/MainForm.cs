@@ -457,12 +457,17 @@ public sealed class MainForm : Form
                 e.Cancel = true;
                 Hide();
                 RebuildTrayIconState();
-                int activeCount = _settings.ScheduledRules.Count(r => r.IsEnabled);
-                _trayIcon.ShowBalloonTip(
-                    2500,
-                    "المهام المجدولة — أداة صيانة النظام",
-                    $"تستمر المهام المجدولة المفعّلة ({activeCount}) بالعمل عبر صينية النظام؛ اضغط الزر الأيمن على الأيقونة لفتح الأداة أو تعطيل أي مهمة.",
-                    ToolTipIcon.Info);
+                if (!_settings.TrayMinimizeHintShown)
+                {
+                    _settings.TrayMinimizeHintShown = true;
+                    _settingsStore.Save(_settings);
+                    int activeCount = _settings.ScheduledRules.Count(r => r.IsEnabled);
+                    _trayIcon.ShowBalloonTip(
+                        2500,
+                        "المهام المجدولة — أداة صيانة النظام",
+                        $"تستمر المهام المجدولة المفعّلة ({activeCount}) بالعمل عبر صينية النظام؛ اضغط الزر الأيمن على الأيقونة لفتح الأداة أو التحكم بالمهام.",
+                        ToolTipIcon.Info);
+                }
                 return;
             }
 
@@ -746,7 +751,7 @@ public sealed class MainForm : Form
             return;
 
         var desiredRules = _settings.ScheduledRules
-            .Where(r => r.IsActiveNow && r.Frequency == ScheduleFrequency.OnGlobalHotkey)
+            .Where(r => r.IsActiveNow && r.HasEffectiveGlobalHotkey)
             .ToList();
 
         var desiredEntries = new List<(ScheduledTaskRule Rule, GlobalHotkeySpec Spec)>();
@@ -1289,6 +1294,37 @@ public sealed class MainForm : Form
 
     private async Task ExecuteBackgroundRuleAsync(ScheduledTaskRule rule, string source)
     {
+        if (rule.Actions.HasFlag(ScheduledActionFlags.CloseHungOrOpenApp))
+        {
+            var apps = WindowRescueService.GetOpenDesktopApps();
+            if (apps.Count == 0)
+            {
+                const string noAppsMsg = "لا توجد برامج مفتوحة أو عالقة قابلة للإغلاق حالياً.";
+                SetStatusAndAnnounce(noAppsMsg, urgent: false);
+                if (!Visible && _trayIcon.Visible)
+                    _trayIcon.ShowBalloonTip(2500, "الإنقاذ السريع", noAppsMsg, ToolTipIcon.Info);
+            }
+            else
+            {
+                using var rescueDlg = new HungAppRescueDialog(apps);
+                rescueDlg.ShowDialog(Visible ? this : null);
+                if (!string.IsNullOrWhiteSpace(rescueDlg.OutcomeMessageAr))
+                {
+                    _logger.Append(source, $"الإنقاذ السريع: {rule.Name}", rescueDlg.ClosedAnApp, rescueDlg.OutcomeMessageAr);
+                    SetStatusAndAnnounce(rescueDlg.OutcomeMessageAr, urgent: !rescueDlg.ClosedAnApp);
+                    if (!Visible && _trayIcon.Visible)
+                        _trayIcon.ShowBalloonTip(2500, "الإنقاذ السريع", rescueDlg.OutcomeMessageAr, rescueDlg.ClosedAnApp ? ToolTipIcon.Info : ToolTipIcon.Warning);
+                }
+            }
+
+            if ((rule.Actions & ~ScheduledActionFlags.CloseHungOrOpenApp) == ScheduledActionFlags.None)
+            {
+                if (Visible && _activeSectionIndex == _schedulerSectionIndex)
+                    _schedulerPanel.RefreshAllViews();
+                return;
+            }
+        }
+
         var res = await _schedulerService.ExecuteRuleAsync(rule, _settings, source: source);
 
         if (Visible)

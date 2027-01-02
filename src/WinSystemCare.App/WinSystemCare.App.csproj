@@ -15,9 +15,9 @@
     <Authors>Firas Aldemashqi</Authors>
     <Copyright>Copyright (c) 2026 Firas Aldemashqi</Copyright>
     <Description>أداة صيانة شاملة لنظام ويندوز متوافقة بالكامل مع قارئ الشاشة NVDA</Description>
-    <Version>2.0.5</Version>
-    <AssemblyVersion>2.0.5.0</AssemblyVersion>
-    <FileVersion>2.0.5.0</FileVersion>
+    <Version>2.0.6</Version>
+    <AssemblyVersion>2.0.6.0</AssemblyVersion>
+    <FileVersion>2.0.6.0</FileVersion>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
   </PropertyGroup>
 

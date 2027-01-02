@@ -218,4 +218,50 @@ public class UnifiedSchedulerV2Tests
             try { Directory.Delete(tempDir, recursive: true); } catch { }
         }
     }
+
+    [Fact]
+    public void WindowRescueService_ProtectsNvdaAndSystem_AndOrdersHungAppsFirst()
+    {
+        Assert.True(WindowRescueService.IsProtectedProcessName("nvda"));
+        Assert.True(WindowRescueService.IsProtectedProcessName("nvda.exe"));
+        Assert.True(WindowRescueService.IsProtectedProcessName("explorer"));
+        Assert.True(WindowRescueService.IsProtectedProcessName("WinSystemCare"));
+        Assert.False(WindowRescueService.IsProtectedProcessName("notepad"));
+
+        var apps = new List<DesktopAppWindowInfo>
+        {
+            new(100, "nvda", "NVDA", false),
+            new(101, "notepad", "مفكرة", true),
+            new(102, "chrome", "متصفح معلق", false),
+            new(103, "winword", "مستند وورد", true)
+        };
+
+        var ordered = WindowRescueService.OrderAppsForRescue(apps);
+        Assert.Equal(3, ordered.Count);
+        Assert.DoesNotContain(ordered, a => a.ProcessName.Equals("nvda", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("chrome", ordered[0].ProcessName); // البرنامج العالق أولاً
+        Assert.False(ordered[0].IsResponding);
+    }
+
+    [Fact]
+    public void Rule_CanCombineTimeSchedule_WithIndependentGlobalHotkey()
+    {
+        var rule = new ScheduledTaskRule
+        {
+            Name = "تنظيف الرام اليومي + اختصار",
+            Frequency = ScheduleFrequency.Daily,
+            Hour = 21,
+            Minute = 0,
+            HasGlobalHotkey = true,
+            HotkeyCtrl = true,
+            HotkeyAlt = true,
+            HotkeyKey = "R",
+            Actions = ScheduledActionFlags.OptimizeRamLight
+        };
+
+        Assert.True(rule.IsWindowsScheduledTask);
+        Assert.True(rule.HasEffectiveGlobalHotkey);
+        Assert.Contains("يومياً الساعة 21:00", rule.GetFrequencySummaryAr());
+        Assert.Contains("Ctrl+Alt+R", rule.GetFrequencySummaryAr());
+    }
 }

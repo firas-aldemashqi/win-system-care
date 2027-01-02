@@ -538,7 +538,7 @@ public sealed class SchedulerPanel : UserControl, INavigableSection
 
     private async Task AddRuleAsync()
     {
-        using var dlg = new TaskRuleDialog();
+        using var dlg = new TaskRuleDialog(existing: null, allExistingRules: _settings.ScheduledRules);
         if (dlg.ShowDialog(this) != DialogResult.OK)
             return;
 
@@ -557,7 +557,7 @@ public sealed class SchedulerPanel : UserControl, INavigableSection
 
     private async Task EditRuleAsync(ScheduledTaskRule rule)
     {
-        using var dlg = new TaskRuleDialog(rule);
+        using var dlg = new TaskRuleDialog(rule, _settings.ScheduledRules);
         if (dlg.ShowDialog(this) != DialogResult.OK)
             return;
 
@@ -665,6 +665,31 @@ public sealed class SchedulerPanel : UserControl, INavigableSection
 
     private async Task RunRuleNowAsync(ScheduledTaskRule rule)
     {
+        if (rule.Actions.HasFlag(ScheduledActionFlags.CloseHungOrOpenApp))
+        {
+            var apps = WindowRescueService.GetOpenDesktopApps();
+            if (apps.Count == 0)
+            {
+                _statusCallback("لا توجد برامج مفتوحة أو عالقة قابلة للإغلاق حالياً.", false);
+            }
+            else
+            {
+                using var rescueDlg = new HungAppRescueDialog(apps);
+                rescueDlg.ShowDialog(this);
+                if (!string.IsNullOrWhiteSpace(rescueDlg.OutcomeMessageAr))
+                {
+                    _logger.Append("الإنقاذ السريع", $"تنفيذ المهمة: {rule.Name}", rescueDlg.ClosedAnApp, rescueDlg.OutcomeMessageAr);
+                    _statusCallback(rescueDlg.OutcomeMessageAr, !rescueDlg.ClosedAnApp);
+                }
+            }
+
+            if ((rule.Actions & ~ScheduledActionFlags.CloseHungOrOpenApp) == ScheduledActionFlags.None)
+            {
+                RefreshAllViews();
+                return;
+            }
+        }
+
         _statusCallback($"جارٍ تنفيذ المهمة ({rule.Name}) الآن...", false);
         var res = await _schedulerService.ExecuteRuleAsync(rule, _settings, source: "تشغيل يدوي من المجدول");
         RefreshAllViews();

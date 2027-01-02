@@ -5,8 +5,10 @@ using WinSystemCare.Core.Services;
 namespace WinSystemCare.App.Dialogs;
 
 /// <summary>
-/// نافذة إضافة أو تعديل مهمة تلقائية/مجدولة موحّدة (بالوقت، بنسبة الرام، أو بالاختصار العالمي)
-/// مع اختيار نطاق التشغيل لكل مهمة (المستخدم الحالي / مستوى النظام SYSTEM) والتنبيه الذكي للعمليات التي تتطلب تسجيل الدخول.
+/// نافذة إضافة أو تعديل مهمة تلقائية/مجدولة موحّدة:
+/// - الاختصار العالمي خيار مستقل (CheckBox) يعمل مع أي جدول زمني أو بدونه ويُلتقط تلقائياً بأسلوب NVDA.
+/// - تدعم عملية «إغلاق البرامج العالقة / غير المستجيبة (نافذة الإنقاذ السريع)».
+/// - نطاق التشغيل لكل مهمة (المستخدم الحالي / مستوى النظام SYSTEM) مع التنبيه الذكي لعمليات ما بعد تسجيل الدخول.
 /// </summary>
 public sealed class TaskRuleDialog : Form
 {
@@ -30,8 +32,12 @@ public sealed class TaskRuleDialog : Form
         (ScheduledActionFlags.OptimizeRamLight, "تحسين الرام السريع والآمن"),
         (ScheduledActionFlags.OptimizeRamDeep, "تحسين الرام العميق (متقدم)"),
         (ScheduledActionFlags.OptimizeDrives, "تحسين سرعة الأقراص تلقائياً"),
-        (ScheduledActionFlags.FlushDns, "إنعاش وتنظيف اتصال الإنترنت")
+        (ScheduledActionFlags.FlushDns, "إنعاش وتنظيف اتصال الإنترنت"),
+        (ScheduledActionFlags.CloseHungOrOpenApp, "إغلاق البرامج العالقة / غير المستجيبة (نافذة الإنقاذ السريع)")
     ];
+
+    private readonly IReadOnlyList<ScheduledTaskRule> _allExistingRules;
+    private readonly GlobalHotkeySpec? _originalOwnedHotkey;
 
     private readonly TextBox _nameBox;
     private readonly CheckBox _enabledBox;
@@ -50,20 +56,31 @@ public sealed class TaskRuleDialog : Form
     private readonly NumericUpDown _ramThresholdNum;
     private readonly NumericUpDown _ramCooldownNum;
 
-    // مشغّل الاختصار العالمي
-    private readonly CheckBox _chkHotkeyCtrl;
-    private readonly CheckBox _chkHotkeyAlt;
-    private readonly CheckBox _chkHotkeyShift;
-    private readonly ComboBox _cmbHotkeyKey;
+    // الاختصار العالمي المستقل (بأسلوب التقاط NVDA)
+    private readonly CheckBox _chkEnableHotkey;
+    private readonly Label _lblAssignedHotkey;
+    private readonly Button _btnCaptureHotkey;
+    private GlobalHotkeySpec? _capturedHotkeySpec;
+    private bool _suppressHotkeyCheckHandler;
 
     private readonly CheckedListBox _conditionsList;
 
     public ScheduledTaskRule ResultRule { get; private set; }
 
-    public TaskRuleDialog(ScheduledTaskRule? existing = null)
+    public TaskRuleDialog(ScheduledTaskRule? existing = null, IEnumerable<ScheduledTaskRule>? allExistingRules = null)
     {
+        _allExistingRules = allExistingRules?.ToList() ?? [];
+
         NvdaHelper.ApplyRtlDefaults(this);
         ResultRule = existing ?? new ScheduledTaskRule { Name = "صيانة النظام التلقائية" };
+
+        if (existing != null && existing.HasEffectiveGlobalHotkey &&
+            GlobalHotkeyHelper.TryCreateSpec(existing.HotkeyCtrl, existing.HotkeyAlt, existing.HotkeyShift, existing.HotkeyKey, out var existingSpec, out _) &&
+            existingSpec != null)
+        {
+            _capturedHotkeySpec = existingSpec;
+            _originalOwnedHotkey = existingSpec;
+        }
 
         Text = existing == null ? "إضافة مهمة تلقائية / مجدولة جديدة" : $"تعديل المهمة: {existing.Name}";
         AccessibleName = Text;
@@ -71,8 +88,8 @@ public sealed class TaskRuleDialog : Form
         MaximizeBox = false;
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterParent;
-        Width = 720;
-        Height = 760;
+        Width = 735;
+        Height = 790;
 
         var layout = new TableLayoutPanel
         {
@@ -81,10 +98,10 @@ public sealed class TaskRuleDialog : Form
             RowCount = 5,
             ColumnCount = 1
         };
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 165));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 70));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 178));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 125));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 122));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
 
         // 1. الاسم والتفعيل
@@ -128,25 +145,26 @@ public sealed class TaskRuleDialog : Form
         }
         actionsGroup.Controls.Add(_actionsList);
 
-        // 3. المشغّل والتوقيت ونطاق التشغيل
-        var scheduleGroup = new GroupBox { Text = "متى تعمل المهمة ونطاق التشغيل", Dock = DockStyle.Fill, Padding = new Padding(8) };
-        var schedTable = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 5, ColumnCount = 2 };
-        schedTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
-        schedTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
+        // 3. الجدول الزمني + نطاق التشغيل + الاختصار العالمي المستقل
+        var scheduleGroup = new GroupBox { Text = "الجدول الزمني ونطاق التشغيل والاختصار العالمي", Dock = DockStyle.Fill, Padding = new Padding(8) };
+        var schedTable = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 6, ColumnCount = 2 };
+        schedTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 56));
+        schedTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 44));
         schedTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
         schedTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
         schedTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
         schedTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+        schedTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
         schedTable.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        // صف 0: نوع المشغّل + الساعة/الدقيقة
+        // صف 0: نوع الجدول الزمني + الساعة/الدقيقة
         var freqRow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
-        freqRow.Controls.Add(new Label { Text = "المشغّل:", AutoSize = true, Margin = new Padding(4, 8, 4, 4) });
+        freqRow.Controls.Add(new Label { Text = "الجدول:", AutoSize = true, Margin = new Padding(4, 8, 4, 4) });
         _freqCombo = new ComboBox
         {
             DropDownStyle = ComboBoxStyle.DropDownList,
-            Width = 250,
-            AccessibleName = "نوع مشغّل المهمة"
+            Width = 265,
+            AccessibleName = "الجدول الزمني للمهمة"
         };
         _freqCombo.Items.AddRange([
             "يومياً",
@@ -155,7 +173,7 @@ public sealed class TaskRuleDialog : Form
             "كل عدد ساعات",
             "عند بدء التشغيل / تسجيل الدخول",
             "عند تجاوز نسبة استهلاك الرام",
-            "عند ضغط الاختصار العالمي فقط (بدون وقت)"
+            "بدون جدول زمني (تشغيل بالاختصار أو يدوياً فقط)"
         ]);
         _freqCombo.SelectedIndex = Math.Clamp((int)ResultRule.Frequency, 0, _freqCombo.Items.Count - 1);
         _freqCombo.SelectedIndexChanged += (_, _) => UpdateScheduleFieldStates();
@@ -175,7 +193,7 @@ public sealed class TaskRuleDialog : Form
         _scopeCombo = new ComboBox
         {
             DropDownStyle = ComboBoxStyle.DropDownList,
-            Width = 390,
+            Width = 400,
             AccessibleName = "نطاق تشغيل المهمة",
             AccessibleDescription = "اختر هل تعمل المهمة لحساب المستخدم الحالي أم على مستوى النظام العام حتى قبل تسجيل الدخول"
         };
@@ -200,7 +218,7 @@ public sealed class TaskRuleDialog : Form
         _logonDelayNum = new NumericUpDown { Minimum = 0, Maximum = 60, Value = Math.Clamp(ResultRule.LogonDelayMinutes, 0, 60), Width = 60, AccessibleName = "تأخير التشغيل بعد الإقلاع أو تسجيل الدخول بالدقائق" };
         logonRow.Controls.Add(_logonDelayNum);
 
-        // صف 3: إعدادات مشغّل الرام + إعدادات مشغّل الاختصار العالمي
+        // صف 3: إعدادات مشغّل الرام
         var ramRow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
         ramRow.Controls.Add(new Label { Text = "نسبة الرام (%):", AutoSize = true, Margin = new Padding(4, 8, 4, 4) });
         _ramThresholdNum = new NumericUpDown { Minimum = 50, Maximum = 98, Value = Math.Clamp(ResultRule.RamThresholdPercent, 50, 98), Width = 58, AccessibleName = "نسبة استهلاك الرام المطلوبة لتشغيل المهمة" };
@@ -209,24 +227,36 @@ public sealed class TaskRuleDialog : Form
         _ramCooldownNum = new NumericUpDown { Minimum = 5, Maximum = 180, Value = Math.Clamp(ResultRule.RamCooldownMinutes, 5, 180), Width = 58, AccessibleName = "الفاصل الزمني بين كل عمليتي تحسين رام بالدقائق" };
         ramRow.Controls.Add(_ramCooldownNum);
 
+        // صف 4: الاختصار العالمي المستقل (CheckBox + التقاط بأسلوب NVDA)
         var hotkeyRow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
-        _chkHotkeyCtrl = new CheckBox { Text = "Ctrl", Checked = ResultRule.HotkeyCtrl, AutoSize = true, Margin = new Padding(4, 7, 4, 4), AccessibleName = "مفتاح Ctrl للاختصار العالمي" };
-        _chkHotkeyAlt = new CheckBox { Text = "Alt", Checked = ResultRule.HotkeyAlt, AutoSize = true, Margin = new Padding(4, 7, 4, 4), AccessibleName = "مفتاح Alt للاختصار العالمي" };
-        _chkHotkeyShift = new CheckBox { Text = "Shift", Checked = ResultRule.HotkeyShift, AutoSize = true, Margin = new Padding(4, 7, 4, 4), AccessibleName = "مفتاح Shift للاختصار العالمي" };
-        _cmbHotkeyKey = new ComboBox
+        _chkEnableHotkey = new CheckBox
         {
-            DropDownStyle = ComboBoxStyle.DropDownList,
-            Width = 78,
-            Margin = new Padding(4, 4, 4, 4),
-            AccessibleName = "المفتاح الأساسي للاختصار العالمي"
+            Text = "تعيين اختصار عالمي لهذه المهمة",
+            AutoSize = true,
+            Checked = _capturedHotkeySpec != null,
+            Margin = new Padding(4, 8, 6, 4),
+            AccessibleName = "تعيين اختصار عالمي لتشغيل هذه المهمة",
+            AccessibleDescription = "عند تحديد هذا الخيار يفتح مربع التقاط الاختصار تلقائياً لتضغط الاختصار الذي تريده"
         };
-        foreach (var k in GlobalHotkeyHelper.AllowedKeys)
-            _cmbHotkeyKey.Items.Add(k);
-        var currentKey = string.IsNullOrWhiteSpace(ResultRule.HotkeyKey) ? "M" : ResultRule.HotkeyKey.Trim().ToUpperInvariant();
-        _cmbHotkeyKey.SelectedItem = _cmbHotkeyKey.Items.Contains(currentKey) ? currentKey : "M";
-        hotkeyRow.Controls.AddRange([_chkHotkeyCtrl, _chkHotkeyAlt, _chkHotkeyShift, _cmbHotkeyKey]);
+        _chkEnableHotkey.CheckedChanged += OnEnableHotkeyCheckedChanged;
 
-        // صف 4: أيام الأسبوع
+        _lblAssignedHotkey = new Label
+        {
+            AutoSize = true,
+            Margin = new Padding(8, 9, 8, 4),
+            Font = new Font(NvdaHelper.DefaultUiFont, FontStyle.Bold),
+            AccessibleName = "الاختصار العالمي المعيّن حالياً"
+        };
+
+        _btnCaptureHotkey = NvdaHelper.CreateAccessibleButton(
+            "تعيين / تغيير الاختصار...",
+            "فتح مربع التقاط الاختصار العالمي للضغط على الاختصار المطلوب وفحص توفره فوراً",
+            (_, _) => OpenHotkeyCaptureDialog(),
+            175);
+
+        hotkeyRow.Controls.AddRange([_chkEnableHotkey, _lblAssignedHotkey, _btnCaptureHotkey]);
+
+        // صف 5: أيام الأسبوع
         _daysList = new CheckedListBox
         {
             Dock = DockStyle.Fill,
@@ -249,8 +279,10 @@ public sealed class TaskRuleDialog : Form
         schedTable.Controls.Add(extraRow, 0, 2);
         schedTable.Controls.Add(logonRow, 1, 2);
         schedTable.Controls.Add(ramRow, 0, 3);
-        schedTable.Controls.Add(hotkeyRow, 1, 3);
-        schedTable.Controls.Add(_daysList, 0, 4);
+        schedTable.SetColumnSpan(ramRow, 2);
+        schedTable.Controls.Add(hotkeyRow, 0, 4);
+        schedTable.SetColumnSpan(hotkeyRow, 2);
+        schedTable.Controls.Add(_daysList, 0, 5);
         schedTable.SetColumnSpan(_daysList, 2);
         scheduleGroup.Controls.Add(schedTable);
 
@@ -292,6 +324,64 @@ public sealed class TaskRuleDialog : Form
         CancelButton = cancelBtn;
 
         UpdateScheduleFieldStates();
+        UpdateHotkeyDisplay();
+    }
+
+    private void OnEnableHotkeyCheckedChanged(object? sender, EventArgs e)
+    {
+        if (_suppressHotkeyCheckHandler)
+            return;
+
+        if (_chkEnableHotkey.Checked)
+        {
+            // عند تحديد الخيار: نفتح مربع التقاط الاختصار تلقائياً بأسلوب NVDA
+            if (!OpenHotkeyCaptureDialog() && _capturedHotkeySpec == null)
+            {
+                _suppressHotkeyCheckHandler = true;
+                try
+                {
+                    _chkEnableHotkey.Checked = false;
+                }
+                finally
+                {
+                    _suppressHotkeyCheckHandler = false;
+                }
+            }
+        }
+
+        UpdateHotkeyDisplay();
+    }
+
+    private bool OpenHotkeyCaptureDialog()
+    {
+        using var captureDlg = new HotkeyCaptureDialog(_allExistingRules, ResultRule.Id, _originalOwnedHotkey);
+        if (captureDlg.ShowDialog(this) == DialogResult.OK && captureDlg.CapturedSpec != null)
+        {
+            _capturedHotkeySpec = captureDlg.CapturedSpec;
+            _suppressHotkeyCheckHandler = true;
+            try
+            {
+                _chkEnableHotkey.Checked = true;
+            }
+            finally
+            {
+                _suppressHotkeyCheckHandler = false;
+            }
+            UpdateHotkeyDisplay();
+            NvdaHelper.Announce(this, $"تم تعيين الاختصار العالمي ({_capturedHotkeySpec.DisplayText}) لهذه المهمة.");
+            return true;
+        }
+
+        return false;
+    }
+
+    private void UpdateHotkeyDisplay()
+    {
+        bool enabled = _chkEnableHotkey.Checked;
+        _btnCaptureHotkey.Enabled = enabled;
+        _lblAssignedHotkey.Text = enabled && _capturedHotkeySpec != null
+            ? $"الاختصار: {_capturedHotkeySpec.DisplayText}"
+            : "لم يُعيّن اختصار";
     }
 
     private void UpdateScheduleFieldStates()
@@ -299,8 +389,8 @@ public sealed class TaskRuleDialog : Form
         var freq = (ScheduleFrequency)Math.Max(0, _freqCombo.SelectedIndex);
         bool usesClock = freq is ScheduleFrequency.Daily or ScheduleFrequency.Weekly or ScheduleFrequency.Monthly;
         bool isRamTrigger = freq == ScheduleFrequency.OnRamThreshold;
-        bool isHotkeyTrigger = freq == ScheduleFrequency.OnGlobalHotkey;
-        bool isWindowsTask = !isRamTrigger && !isHotkeyTrigger;
+        bool isManualOnly = freq == ScheduleFrequency.OnGlobalHotkey;
+        bool isWindowsTask = !isRamTrigger && !isManualOnly;
 
         _hourNum.Enabled = usesClock;
         _minuteNum.Enabled = usesClock;
@@ -311,11 +401,6 @@ public sealed class TaskRuleDialog : Form
 
         _ramThresholdNum.Enabled = isRamTrigger;
         _ramCooldownNum.Enabled = isRamTrigger;
-
-        _chkHotkeyCtrl.Enabled = isHotkeyTrigger;
-        _chkHotkeyAlt.Enabled = isHotkeyTrigger;
-        _chkHotkeyShift.Enabled = isHotkeyTrigger;
-        _cmbHotkeyKey.Enabled = isHotkeyTrigger;
 
         _scopeCombo.Enabled = isWindowsTask;
         if (!isWindowsTask)
@@ -351,20 +436,16 @@ public sealed class TaskRuleDialog : Form
 
         var freq = (ScheduleFrequency)Math.Max(0, _freqCombo.SelectedIndex);
         bool runAsSystem = _scopeCombo.Enabled && _scopeCombo.SelectedIndex == 1;
+        bool hasHotkey = _chkEnableHotkey.Checked && _capturedHotkeySpec != null;
 
-        if (freq == ScheduleFrequency.OnGlobalHotkey)
+        if (_chkEnableHotkey.Checked && _capturedHotkeySpec == null)
         {
-            var key = _cmbHotkeyKey.SelectedItem?.ToString() ?? "M";
-            if (!GlobalHotkeyHelper.TryCreateSpec(_chkHotkeyCtrl.Checked, _chkHotkeyAlt.Checked, _chkHotkeyShift.Checked, key, out _, out var errAr))
-            {
-                NvdaHelper.Announce(this, errAr ?? "اختصار عالمي غير صالح.", urgent: true);
-                MessageBox.Show(this, errAr ?? "يرجى اختيار مفتاح تعديل واحد على الأقل (Ctrl أو Alt أو Shift).", "اختصار غير صالح", MessageBoxButtons.OK, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1, MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);
-                _chkHotkeyCtrl.Focus();
-                return;
-            }
+            NvdaHelper.Announce(this, "يرجى تعيين الاختصار العالمي أولاً أو إلغاء تحديد خيار الاختصار.", urgent: true);
+            OpenHotkeyCaptureDialog();
+            return;
         }
 
-        // التنبيه الذكي عند اختيار مستوى النظام (SYSTEM) مع عمليات تتطلب تسجيل الدخول (المتصفحات / سلة المحذوفات)
+        // التنبيه الذكي عند اختيار مستوى النظام (SYSTEM) مع عمليات تتطلب تسجيل الدخول
         var userOnlyActions = flags & ScheduledTaskRule.UserSessionOnlyActionsMask;
         var systemActions = flags & ~ScheduledTaskRule.UserSessionOnlyActionsMask;
         if (runAsSystem && userOnlyActions != ScheduledActionFlags.None)
@@ -414,10 +495,14 @@ public sealed class TaskRuleDialog : Form
         ResultRule.LogonDelayMinutes = (int)_logonDelayNum.Value;
         ResultRule.RamThresholdPercent = (int)_ramThresholdNum.Value;
         ResultRule.RamCooldownMinutes = (int)_ramCooldownNum.Value;
-        ResultRule.HotkeyCtrl = _chkHotkeyCtrl.Checked;
-        ResultRule.HotkeyAlt = _chkHotkeyAlt.Checked;
-        ResultRule.HotkeyShift = _chkHotkeyShift.Checked;
-        ResultRule.HotkeyKey = _cmbHotkeyKey.SelectedItem?.ToString() ?? "M";
+        ResultRule.HasGlobalHotkey = hasHotkey;
+        if (hasHotkey && _capturedHotkeySpec != null)
+        {
+            ResultRule.HotkeyCtrl = _capturedHotkeySpec.Ctrl;
+            ResultRule.HotkeyAlt = _capturedHotkeySpec.Alt;
+            ResultRule.HotkeyShift = _capturedHotkeySpec.Shift;
+            ResultRule.HotkeyKey = _capturedHotkeySpec.Key;
+        }
         ResultRule.SkipOnBattery = _conditionsList.GetItemChecked(0);
         ResultRule.OnlyWhenIdle = _conditionsList.GetItemChecked(1);
         ResultRule.NotifyOnCompletion = _conditionsList.GetItemChecked(2);
