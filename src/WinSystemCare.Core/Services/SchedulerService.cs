@@ -250,15 +250,15 @@ public sealed class SchedulerService
 
     /// <summary>
     /// يزامن مهمة بدء التشغيل الخلفية (WinSystemCare_AutoStart) تلقائياً:
-    /// تُسجَّل فقط عند وجود مهمة مجدولة/تلقائية مفعّلة، وتُحذف تلقائياً عند عدم وجود أي مهمة مفعّلة.
+    /// تُسجَّل فقط عند وجود مهمة مجدولة/تلقائية مفعّلة أو ميزة نشطة في الخلفية، وتُحذف تلقائياً عند عدم وجود أي منهما.
     /// </summary>
     public Task<OperationOutcome> SyncBackgroundTrayAutoStartAsync(
         AppSettings settings,
         string executablePath,
         CancellationToken cancellationToken = default)
     {
-        bool hasAnyEnabledRule = settings.ScheduledRules.Any(r => r.IsEnabled);
-        return ConfigureStartWithWindowsAsync(hasAnyEnabledRule, executablePath, cancellationToken);
+        bool needsBackgroundTray = settings.ScheduledRules.Any(r => r.IsEnabled) || settings.HasAnyActiveBackgroundFeature;
+        return ConfigureStartWithWindowsAsync(needsBackgroundTray, executablePath, cancellationToken);
     }
 
     public async Task<OperationOutcome> ConfigureStartWithWindowsAsync(
@@ -353,13 +353,16 @@ public sealed class SchedulerService
             {
                 attemptedSteps++;
                 bool deep = effectiveActions.HasFlag(ScheduledActionFlags.OptimizeRamDeep);
+                var ramExclusions = rule.UseCustomRamExclusions
+                    ? rule.CustomRamExclusions
+                    : (settings.UseRamExclusionsInManualClean ? settings.ExcludedRamProcesses : []);
                 var ramRes = await _ramService.OptimizeRamAsync(new RamCleanOptions
                 {
                     TrimWorkingSets = true,
                     PurgeLowPriorityStandbyList = !deep,
                     PurgeFullStandbyList = deep,
                     FlushSystemFileCache = deep
-                }, settings.ExcludedRamProcesses, cancellationToken);
+                }, ramExclusions, cancellationToken);
 
                 if (ramRes.WarningsAr.Count > 0)
                     hasWarnings = true;

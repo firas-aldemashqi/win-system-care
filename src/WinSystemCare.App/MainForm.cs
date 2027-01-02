@@ -9,6 +9,7 @@ namespace WinSystemCare.App;
 
 public sealed class MainForm : Form
 {
+    private const int HungAppRescueHotkeyId = 9050;
     private const int RuleHotkeyIdBase = 9100;
 
     private readonly SettingsStore _settingsStore;
@@ -59,6 +60,7 @@ public sealed class MainForm : Form
 
     private readonly Dictionary<string, DateTime> _lastRamRuleRunUtc = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<int, (ScheduledTaskRule Rule, GlobalHotkeySpec Spec)> _registeredRuleHotkeys = new();
+    private GlobalHotkeySpec? _registeredHungRescueSpec;
     private readonly List<string> _hotkeyConflictWarnings = [];
     private IntPtr _registeredHotkeysHandle = IntPtr.Zero;
 
@@ -132,7 +134,14 @@ public sealed class MainForm : Form
             SetStatusAndAnnounce,
             getHotkeySummary: BuildActiveHotkeysSummary);
         _storagePanel = new StoragePanel(_storageService, _settings, _settingsStore, _logger, SetStatusAndAnnounce);
-        _ramPanel = new RamPanel(_ramService, _settings, _settingsStore, _logger, SetStatusAndAnnounce);
+        _ramPanel = new RamPanel(
+            _ramService,
+            _settings,
+            _settingsStore,
+            _logger,
+            SetStatusAndAnnounce,
+            onActiveFeaturesChangedAsync: OnActiveFeaturesChangedAsync,
+            onRunHungAppRescue: () => OpenHungAppRescueDialog("قسم الرام"));
         _bloatwarePanel = new BloatwarePanel(_bloatwareService, _win32AppsService, _startupService, _restorePointService, _rollbackService, _settings, _settingsStore, _logger, SetStatusAndAnnounce);
         _systemHealthPanel = new SystemHealthPanel(
             _maintenanceService,
@@ -172,7 +181,8 @@ public sealed class MainForm : Form
             _logger,
             SetStatusAndAnnounce,
             onRulesChanged: OnScheduledRulesChanged,
-            getHotkeySummary: BuildActiveHotkeysSummary);
+            getHotkeySummary: BuildActiveHotkeysSummary,
+            ramService: _ramService);
 
         _settingsPanel = new AppSettingsPanel(
             _settings,
@@ -366,14 +376,14 @@ public sealed class MainForm : Form
                 string.IsNullOrWhiteSpace(initialDriverBackupFile) &&
                 string.IsNullOrWhiteSpace(initialScheduledTasksFile))
             {
-                if (HasAnyEnabledScheduledRule())
+                if (HasAnyBackgroundWork())
                 {
                     WindowState = FormWindowState.Minimized;
                     Hide();
                 }
                 else
                 {
-                    // إذا لم توجد أي مهمة مفعّلة في المجدول عند التشغيل الصامت، تُغلق الأداة فوراً
+                    // إذا لم توجد أي مهمة مفعّلة أو ميزة نشطة عند التشغيل الصامت، تُغلق الأداة فوراً
                     _allowRealClose = true;
                     Close();
                     return;
@@ -446,13 +456,13 @@ public sealed class MainForm : Form
                 !_driversPanel.IsBusy &&
                 (_dellBiosPanel == null || !_dellBiosPanel.HasUnsavedChanges))
             {
-                bool keepInTrayAfterUpgrade = HasAnyEnabledScheduledRule();
+                bool keepInTrayAfterUpgrade = HasAnyBackgroundWork();
                 LaunchDeferredBackgroundUpgrade(keepInTrayAfterUpgrade);
                 _allowRealClose = true;
             }
 
-            // تبقى في صينية النظام عند الإغلاق فقط إذا كانت هناك مهام مجدولة/تلقائية مفعّلة
-            if (!_allowRealClose && e.CloseReason == CloseReason.UserClosing && HasAnyEnabledScheduledRule())
+            // تبقى في صينية النظام عند الإغلاق فقط إذا كانت هناك مهام مجدولة مفعّلة أو ميزات خلفية نشطة
+            if (!_allowRealClose && e.CloseReason == CloseReason.UserClosing && HasAnyBackgroundWork())
             {
                 e.Cancel = true;
                 Hide();
@@ -461,11 +471,10 @@ public sealed class MainForm : Form
                 {
                     _settings.TrayMinimizeHintShown = true;
                     _settingsStore.Save(_settings);
-                    int activeCount = _settings.ScheduledRules.Count(r => r.IsEnabled);
                     _trayIcon.ShowBalloonTip(
                         2500,
-                        "المهام المجدولة — أداة صيانة النظام",
-                        $"تستمر المهام المجدولة المفعّلة ({activeCount}) بالعمل عبر صينية النظام؛ اضغط الزر الأيمن على الأيقونة لفتح الأداة أو التحكم بالمهام.",
+                        "أداة صيانة النظام — صينية النظام",
+                        "تستمر المهام المجدولة والميزات النشطة بالعمل عبر صينية النظام؛ اضغط الزر الأيمن على الأيقونة لفتح الأداة أو التحكم بها.",
                         ToolTipIcon.Info);
                 }
                 return;
@@ -504,6 +513,8 @@ public sealed class MainForm : Form
 
     private bool HasAnyEnabledScheduledRule() => _settings.ScheduledRules.Any(r => r.IsEnabled);
 
+    private bool HasAnyBackgroundWork() => HasAnyEnabledScheduledRule() || _settings.HasAnyActiveBackgroundFeature;
+
     private void OnScheduledRulesChanged()
     {
         SyncRuleGlobalHotkeys();
@@ -516,13 +527,27 @@ public sealed class MainForm : Form
         }
     }
 
+    private async Task OnActiveFeaturesChangedAsync()
+    {
+        var exePath = Environment.ProcessPath ?? Application.ExecutablePath;
+        await _schedulerService.SyncBackgroundTrayAutoStartAsync(_settings, exePath);
+        SyncRuleGlobalHotkeys();
+        RebuildTrayIconState();
+        _shortcutsHint.Text = BuildShortcutsHintText();
+        if (_activeSectionIndex == 0 && IsHandleCreated)
+        {
+            _ = _dashboardPanel.RefreshSummaryAsync(announce: false);
+        }
+    }
+
     private void RebuildTrayIconState()
     {
         var activeOrPausedRules = _settings.ScheduledRules.Where(r => r.IsEnabled).ToList();
         var stoppedRules = _settings.ScheduledRules.Where(r => !r.IsEnabled).ToList();
+        int activeFeaturesCount = _settings.HungAppRescueEnabled ? 1 : 0;
         _trayMenu.Items.Clear();
 
-        if (activeOrPausedRules.Count == 0)
+        if (activeOrPausedRules.Count == 0 && activeFeaturesCount == 0)
         {
             _trayIcon.Visible = false;
             return;
@@ -532,24 +557,27 @@ public sealed class MainForm : Form
         _trayMenu.Items.Add(new ToolStripSeparator());
 
         // 1. قائمة فرعية: المهام المجدولة النشطة (وتشمل المعلّقة مؤقتاً)
-        var activeMenu = new ToolStripMenuItem($"المهام المجدولة النشطة ({activeOrPausedRules.Count})");
-        foreach (var rule in activeOrPausedRules)
+        if (activeOrPausedRules.Count > 0)
         {
-            var capturedRule = rule;
-            var label = capturedRule.IsPaused
-                ? $"{capturedRule.Name} (معلّقة مؤقتاً)"
-                : capturedRule.Name;
-            var ruleItem = new ToolStripMenuItem(label);
+            var activeMenu = new ToolStripMenuItem($"المهام المجدولة النشطة ({activeOrPausedRules.Count})");
+            foreach (var rule in activeOrPausedRules)
+            {
+                var capturedRule = rule;
+                var label = capturedRule.IsPaused
+                    ? $"{capturedRule.Name} (معلّقة مؤقتاً)"
+                    : capturedRule.Name;
+                var ruleItem = new ToolStripMenuItem(label);
 
-            var pauseResumeText = capturedRule.IsPaused ? "استئناف المهمة" : "تعليق المهمة مؤقتاً";
-            ruleItem.DropDownItems.Add(pauseResumeText, null, async (_, _) => await TogglePauseRuleFromTrayAsync(capturedRule));
-            ruleItem.DropDownItems.Add("إيقاف المهمة", null, async (_, _) => await StopRuleFromTrayAsync(capturedRule));
-            ruleItem.DropDownItems.Add(new ToolStripSeparator());
-            ruleItem.DropDownItems.Add("حذف المهمة...", null, async (_, _) => await DeleteRuleFromTrayAsync(capturedRule));
+                var pauseResumeText = capturedRule.IsPaused ? "استئناف المهمة" : "تعليق المهمة مؤقتاً";
+                ruleItem.DropDownItems.Add(pauseResumeText, null, async (_, _) => await TogglePauseRuleFromTrayAsync(capturedRule));
+                ruleItem.DropDownItems.Add("إيقاف المهمة", null, async (_, _) => await StopRuleFromTrayAsync(capturedRule));
+                ruleItem.DropDownItems.Add(new ToolStripSeparator());
+                ruleItem.DropDownItems.Add("حذف المهمة...", null, async (_, _) => await DeleteRuleFromTrayAsync(capturedRule));
 
-            activeMenu.DropDownItems.Add(ruleItem);
+                activeMenu.DropDownItems.Add(ruleItem);
+            }
+            _trayMenu.Items.Add(activeMenu);
         }
-        _trayMenu.Items.Add(activeMenu);
 
         // 2. قائمة فرعية: المهام المتوقفة (تظهر فقط إن وُجدت مهام متوقفة)
         if (stoppedRules.Count > 0)
@@ -567,20 +595,86 @@ public sealed class MainForm : Form
             _trayMenu.Items.Add(stoppedMenu);
         }
 
+        // 3. قائمة فرعية: الميزات النشطة (مع مربع تحديد — الضغط على Enter يعطّل الميزة مباشرة)
+        if (activeFeaturesCount > 0)
+        {
+            var featuresMenu = new ToolStripMenuItem($"الميزات النشطة ({activeFeaturesCount})");
+            if (_settings.HungAppRescueEnabled)
+            {
+                var rescueItem = new ToolStripMenuItem($"إغلاق البرامج العالقة ({_settings.GetHungAppRescueHotkeyDisplayText()})")
+                {
+                    Checked = true,
+                    CheckOnClick = false
+                };
+                rescueItem.Click += async (_, _) => await DisableHungAppRescueFromTrayAsync();
+                featuresMenu.DropDownItems.Add(rescueItem);
+            }
+            _trayMenu.Items.Add(featuresMenu);
+        }
+
         _trayMenu.Items.Add(new ToolStripSeparator());
 
-        // 3. إنهاء (إيقاف) جميع المهام دفعة واحدة
-        _trayMenu.Items.Add("إنهاء جميع المهام", null, async (_, _) => await StopAllRulesFromTrayAsync());
+        // 4. إنهاء (إيقاف) جميع المهام والميزات دفعة واحدة
+        string stopAllLabel = (activeOrPausedRules.Count > 0, activeFeaturesCount > 0) switch
+        {
+            (true, true) => "إنهاء جميع المهام والميزات النشطة",
+            (true, false) => "إنهاء جميع المهام",
+            _ => "إيقاف جميع الميزات النشطة"
+        };
+        _trayMenu.Items.Add(stopAllLabel, null, async (_, _) => await StopAllRulesFromTrayAsync());
 
-        var tipText = activeOrPausedRules.Count == 1
-            ? (activeOrPausedRules[0].IsPaused
+        string tipText;
+        if (activeOrPausedRules.Count > 0 && activeFeaturesCount > 0)
+        {
+            tipText = $"أداة صيانة النظام ({activeOrPausedRules.Count} مهام | {activeFeaturesCount} ميزات)";
+        }
+        else if (activeOrPausedRules.Count == 1)
+        {
+            tipText = activeOrPausedRules[0].IsPaused
                 ? $"مهمة معلّقة مؤقتاً: {activeOrPausedRules[0].Name}"
-                : $"مهمة مجدولة: {activeOrPausedRules[0].Name}")
-            : $"المهام المجدولة ({activeOrPausedRules.Count}) — أداة صيانة النظام";
+                : $"مهمة مجدولة: {activeOrPausedRules[0].Name}";
+        }
+        else if (activeOrPausedRules.Count > 1)
+        {
+            tipText = $"المهام المجدولة ({activeOrPausedRules.Count}) — أداة صيانة النظام";
+        }
+        else
+        {
+            tipText = $"الميزات النشطة: إغلاق البرامج العالقة ({_settings.GetHungAppRescueHotkeyDisplayText()})";
+        }
 
         // الحد الأقصى المسموح به في WinForms لـ NotifyIcon.Text هو 63 حرفاً
         _trayIcon.Text = tipText.Length > 63 ? tipText[..60] + "..." : tipText;
         _trayIcon.Visible = true;
+    }
+
+    private async Task DisableHungAppRescueFromTrayAsync()
+    {
+        if (!_settings.HungAppRescueEnabled)
+            return;
+
+        _settings.HungAppRescueEnabled = false;
+        _settingsStore.Save(_settings);
+
+        var exePath = Environment.ProcessPath ?? Application.ExecutablePath;
+        await _schedulerService.SyncBackgroundTrayAutoStartAsync(_settings, exePath);
+
+        const string msg = "تم إيقاف ميزة إغلاق البرامج العالقة — يمكنك إعادة تفعيلها من قسم «الرام».";
+        _logger.Append("صينية النظام", "إيقاف ميزة إغلاق البرامج العالقة", true, msg);
+
+        _ramPanel.RefreshActiveFeatureControls();
+        SyncRuleGlobalHotkeys();
+        RebuildTrayIconState();
+        _shortcutsHint.Text = BuildShortcutsHintText();
+
+        if (!HasAnyBackgroundWork() && !Visible)
+        {
+            _allowRealClose = true;
+            Close();
+            return;
+        }
+
+        NotifyTrayOrStatus(msg);
     }
 
     private async Task TogglePauseRuleFromTrayAsync(ScheduledTaskRule rule)
@@ -615,7 +709,7 @@ public sealed class MainForm : Form
 
         OnScheduledRulesChanged();
 
-        if (!HasAnyEnabledScheduledRule() && !Visible)
+        if (!HasAnyBackgroundWork() && !Visible)
         {
             _allowRealClose = true;
             Close();
@@ -667,7 +761,7 @@ public sealed class MainForm : Form
 
         OnScheduledRulesChanged();
 
-        if (!HasAnyEnabledScheduledRule() && !Visible)
+        if (!HasAnyBackgroundWork() && !Visible)
         {
             _allowRealClose = true;
             Close();
@@ -680,7 +774,8 @@ public sealed class MainForm : Form
     private async Task StopAllRulesFromTrayAsync()
     {
         var activeRules = _settings.ScheduledRules.Where(r => r.IsEnabled).ToList();
-        if (activeRules.Count == 0)
+        bool hadRescueFeature = _settings.HungAppRescueEnabled;
+        if (activeRules.Count == 0 && !hadRescueFeature)
             return;
 
         var exePath = Environment.ProcessPath ?? Application.ExecutablePath;
@@ -691,12 +786,23 @@ public sealed class MainForm : Form
             await _schedulerService.SyncRuleToWindowsAsync(rule, exePath, _settingsStore.DataDirectory);
         }
 
+        if (hadRescueFeature)
+        {
+            _settings.HungAppRescueEnabled = false;
+        }
+
         _settingsStore.Save(_settings);
         await _schedulerService.SyncBackgroundTrayAutoStartAsync(_settings, exePath);
 
-        var msg = $"تم إنهاء وإيقاف جميع المهام المجدولة ({activeRules.Count}) — تبقى محفوظة داخل الأداة حتى تعيد تفعيلها.";
-        _logger.Append("صينية النظام", "إنهاء جميع المهام المجدولة", true, msg);
+        var msg = (activeRules.Count > 0, hadRescueFeature) switch
+        {
+            (true, true) => $"تم إيقاف جميع المهام المجدولة ({activeRules.Count}) والميزات النشطة.",
+            (true, false) => $"تم إنهاء وإيقاف جميع المهام المجدولة ({activeRules.Count}) — تبقى محفوظة داخل الأداة حتى تعيد تفعيلها.",
+            _ => "تم إيقاف جميع الميزات النشطة."
+        };
+        _logger.Append("صينية النظام", "إيقاف جميع المهام والميزات", true, msg);
 
+        _ramPanel.RefreshActiveFeatureControls();
         OnScheduledRulesChanged();
 
         if (!Visible)
@@ -726,6 +832,7 @@ public sealed class MainForm : Form
         if (!OperatingSystem.IsWindows() || !IsHandleCreated)
         {
             _registeredRuleHotkeys.Clear();
+            _registeredHungRescueSpec = null;
             _registeredHotkeysHandle = IntPtr.Zero;
             return;
         }
@@ -735,12 +842,18 @@ public sealed class MainForm : Form
             WindowsNative.UnregisterHotKey(Handle, id);
         }
 
+        if (_registeredHungRescueSpec != null)
+        {
+            WindowsNative.UnregisterHotKey(Handle, HungAppRescueHotkeyId);
+            _registeredHungRescueSpec = null;
+        }
+
         _registeredRuleHotkeys.Clear();
         _registeredHotkeysHandle = IntPtr.Zero;
     }
 
     /// <summary>
-    /// يزامن الاختصارات العالمية الخاصة بالمهام المفعّلة غير المعلّقة (OnGlobalHotkey) مع التحقق الذكي:
+    /// يزامن الاختصارات العالمية الخاصة بالمهام المفعّلة غير المعلّقة وأداة إغلاق البرامج العالقة مع التحقق الذكي:
     /// إذا كانت الأداة نفسها قد سجّلت نفس الاختصارات بالفعل على نفس النافذة، لا تعيد تسجيلها ولا تُظهر تعارضاً وهمياً.
     /// </summary>
     private void SyncRuleGlobalHotkeys()
@@ -763,9 +876,26 @@ public sealed class MainForm : Form
             }
         }
 
+        GlobalHotkeySpec? desiredRescueSpec = null;
+        if (_settings.HungAppRescueEnabled &&
+            GlobalHotkeyHelper.TryCreateSpec(
+                _settings.HungAppRescueHotkeyCtrl,
+                _settings.HungAppRescueHotkeyAlt,
+                _settings.HungAppRescueHotkeyShift,
+                _settings.HungAppRescueHotkeyKey,
+                out var rescueSpec,
+                out _) &&
+            rescueSpec != null)
+        {
+            desiredRescueSpec = rescueSpec;
+        }
+
         // التحقق الذكي: إذا كانت نفس الاختصارات مسجّلة لدينا بالفعل على نفس Handle، نبقيها دون إعادة تسجيل
+        bool rescueMatches = (_registeredHungRescueSpec == null && desiredRescueSpec == null) ||
+                             (_registeredHungRescueSpec != null && desiredRescueSpec != null && _registeredHungRescueSpec.Equals(desiredRescueSpec));
         if (_registeredHotkeysHandle == Handle &&
-            _registeredRuleHotkeys.Count == desiredEntries.Count)
+            _registeredRuleHotkeys.Count == desiredEntries.Count &&
+            rescueMatches)
         {
             bool allAlreadyRegistered = true;
             foreach (var (rule, spec) in desiredEntries)
@@ -816,20 +946,50 @@ public sealed class MainForm : Form
             }
         }
 
-        _registeredHotkeysHandle = _registeredRuleHotkeys.Count > 0 ? Handle : IntPtr.Zero;
+        if (desiredRescueSpec != null)
+        {
+            if (!seenSpecs.Add(desiredRescueSpec))
+            {
+                _hotkeyConflictWarnings.Add($"اختصار أداة إغلاق البرامج العالقة ({desiredRescueSpec.DisplayText}) مكرر مع مهمة أخرى في المجدول.");
+            }
+            else
+            {
+                var reg = GlobalHotkeyHelper.RegisterWithConflictDetection(
+                    true,
+                    desiredRescueSpec,
+                    (mods, vk) => WindowsNative.RegisterHotKey(Handle, HungAppRescueHotkeyId, mods, vk),
+                    () => WindowsNative.UnregisterHotKey(Handle, HungAppRescueHotkeyId));
+
+                if (reg.Registered)
+                {
+                    _registeredHungRescueSpec = desiredRescueSpec;
+                }
+                else if (!string.IsNullOrWhiteSpace(reg.ErrorMessageAr))
+                {
+                    _hotkeyConflictWarnings.Add($"أداة إغلاق البرامج العالقة: {reg.ErrorMessageAr}");
+                }
+            }
+        }
+
+        _registeredHotkeysHandle = (_registeredRuleHotkeys.Count > 0 || _registeredHungRescueSpec != null) ? Handle : IntPtr.Zero;
         _shortcutsHint.Text = BuildShortcutsHintText();
     }
 
     private string BuildActiveHotkeysSummary()
     {
-        if (_registeredRuleHotkeys.Count == 0)
+        var parts = _registeredRuleHotkeys.Values.Select(v => $"{v.Spec.DisplayText} ({v.Rule.Name})").ToList();
+        if (_registeredHungRescueSpec != null)
+        {
+            parts.Add($"{_registeredHungRescueSpec.DisplayText} (إغلاق البرامج العالقة)");
+        }
+
+        if (parts.Count == 0)
         {
             return _hotkeyConflictWarnings.Count > 0
                 ? string.Join(" | ", _hotkeyConflictWarnings)
                 : string.Empty;
         }
 
-        var parts = _registeredRuleHotkeys.Values.Select(v => $"{v.Spec.DisplayText} ({v.Rule.Name})");
         var text = $"اختصارات عالمية نشطة: {string.Join("، ", parts)}";
         if (_hotkeyConflictWarnings.Count > 0)
         {
@@ -844,9 +1004,15 @@ public sealed class MainForm : Form
             ? "Alt+1..9 و Alt+0"
             : $"Alt+1..{_sections.Length}";
 
-        var hotkeyLine = _registeredRuleHotkeys.Count > 0
-            ? $"اختصار عالمي: {string.Join("، ", _registeredRuleHotkeys.Values.Select(v => v.Spec.DisplayText))}"
-            : "الاختصار العالمي: يُضاف من المجدول";
+        var allHotkeys = _registeredRuleHotkeys.Values.Select(v => v.Spec.DisplayText).ToList();
+        if (_registeredHungRescueSpec != null)
+        {
+            allHotkeys.Add(_registeredHungRescueSpec.DisplayText);
+        }
+
+        var hotkeyLine = allHotkeys.Count > 0
+            ? $"اختصار عالمي: {string.Join("، ", allHotkeys)}"
+            : "الاختصار العالمي: يُضاف من المجدول أو الرام";
 
         return $"اختصارات سريعة:\nEnter / مسافة: فتح القسم\nF6: تبديل القائمة والمحتوى\n{rangeText}: فتح قسم مباشر\nCtrl+Shift+R: حالة الرام\n{hotkeyLine}";
     }
@@ -1005,6 +1171,12 @@ public sealed class MainForm : Form
         if (m.Msg == WindowsNative.WmHotKey)
         {
             int id = m.WParam.ToInt32();
+            if (id == HungAppRescueHotkeyId)
+            {
+                var label = _registeredHungRescueSpec?.DisplayText ?? _settings.GetHungAppRescueHotkeyDisplayText();
+                OpenHungAppRescueDialog($"الاختصار العالمي ({label})");
+                return;
+            }
             if (_registeredRuleHotkeys.TryGetValue(id, out var entry))
             {
                 _ = ExecuteBackgroundRuleAsync(entry.Rule, source: $"الاختصار العالمي ({entry.Spec.DisplayText})");
@@ -1292,30 +1464,34 @@ public sealed class MainForm : Form
             BringToFrontCore();
     }
 
+    private void OpenHungAppRescueDialog(string source)
+    {
+        var apps = WindowRescueService.GetOpenDesktopApps();
+        if (apps.Count == 0)
+        {
+            const string noAppsMsg = "لا توجد برامج مفتوحة أو عالقة قابلة للإغلاق حالياً.";
+            SetStatusAndAnnounce(noAppsMsg, urgent: false);
+            if (!Visible && _trayIcon.Visible)
+                _trayIcon.ShowBalloonTip(2500, "الإنقاذ السريع", noAppsMsg, ToolTipIcon.Info);
+            return;
+        }
+
+        using var rescueDlg = new HungAppRescueDialog(apps);
+        rescueDlg.ShowDialog(Visible ? this : null);
+        if (!string.IsNullOrWhiteSpace(rescueDlg.OutcomeMessageAr))
+        {
+            _logger.Append(source, "أداة إغلاق البرامج العالقة", rescueDlg.ClosedAnApp, rescueDlg.OutcomeMessageAr);
+            SetStatusAndAnnounce(rescueDlg.OutcomeMessageAr, urgent: !rescueDlg.ClosedAnApp);
+            if (!Visible && _trayIcon.Visible)
+                _trayIcon.ShowBalloonTip(2500, "الإنقاذ السريع", rescueDlg.OutcomeMessageAr, rescueDlg.ClosedAnApp ? ToolTipIcon.Info : ToolTipIcon.Warning);
+        }
+    }
+
     private async Task ExecuteBackgroundRuleAsync(ScheduledTaskRule rule, string source)
     {
         if (rule.Actions.HasFlag(ScheduledActionFlags.CloseHungOrOpenApp))
         {
-            var apps = WindowRescueService.GetOpenDesktopApps();
-            if (apps.Count == 0)
-            {
-                const string noAppsMsg = "لا توجد برامج مفتوحة أو عالقة قابلة للإغلاق حالياً.";
-                SetStatusAndAnnounce(noAppsMsg, urgent: false);
-                if (!Visible && _trayIcon.Visible)
-                    _trayIcon.ShowBalloonTip(2500, "الإنقاذ السريع", noAppsMsg, ToolTipIcon.Info);
-            }
-            else
-            {
-                using var rescueDlg = new HungAppRescueDialog(apps);
-                rescueDlg.ShowDialog(Visible ? this : null);
-                if (!string.IsNullOrWhiteSpace(rescueDlg.OutcomeMessageAr))
-                {
-                    _logger.Append(source, $"الإنقاذ السريع: {rule.Name}", rescueDlg.ClosedAnApp, rescueDlg.OutcomeMessageAr);
-                    SetStatusAndAnnounce(rescueDlg.OutcomeMessageAr, urgent: !rescueDlg.ClosedAnApp);
-                    if (!Visible && _trayIcon.Visible)
-                        _trayIcon.ShowBalloonTip(2500, "الإنقاذ السريع", rescueDlg.OutcomeMessageAr, rescueDlg.ClosedAnApp ? ToolTipIcon.Info : ToolTipIcon.Warning);
-                }
-            }
+            OpenHungAppRescueDialog(source);
 
             if ((rule.Actions & ~ScheduledActionFlags.CloseHungOrOpenApp) == ScheduledActionFlags.None)
             {

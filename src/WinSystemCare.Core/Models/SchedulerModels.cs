@@ -73,6 +73,10 @@ public sealed class ScheduledTaskRule
     public int RamCooldownMinutes { get; set; } = 15;
     public bool NotifyViaScreenReader { get; set; } = false;
 
+    // استثناء برامج معينة من تحسين الرام داخل هذه المهمة
+    public bool UseCustomRamExclusions { get; set; } = false;
+    public List<string> CustomRamExclusions { get; set; } = [];
+
     // إعدادات الاختصار العالمي المستقل (يعمل مع أي جدول زمني أو بدونه)
     public bool HasGlobalHotkey { get; set; } = false;
     public bool HotkeyCtrl { get; set; } = true;

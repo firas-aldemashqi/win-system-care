@@ -17,6 +17,9 @@ public sealed class HotkeyCaptureDialog : Form
     private readonly IReadOnlyList<ScheduledTaskRule> _existingRules;
     private readonly string? _currentRuleId;
     private readonly GlobalHotkeySpec? _currentlyOwnedSpec;
+    private readonly GlobalHotkeySpec? _additionalReservedSpec;
+    private readonly string _additionalReservedLabel;
+    private readonly string _targetNameAr;
 
     private readonly TextBox _captureBox;
     private readonly Label _statusLabel;
@@ -26,14 +29,20 @@ public sealed class HotkeyCaptureDialog : Form
     public HotkeyCaptureDialog(
         IEnumerable<ScheduledTaskRule> existingRules,
         string? currentRuleId = null,
-        GlobalHotkeySpec? currentlyOwnedSpec = null)
+        GlobalHotkeySpec? currentlyOwnedSpec = null,
+        GlobalHotkeySpec? additionalReservedSpec = null,
+        string? additionalReservedLabel = null,
+        string? targetNameAr = null)
     {
         _existingRules = existingRules.ToList();
         _currentRuleId = currentRuleId;
         _currentlyOwnedSpec = currentlyOwnedSpec;
+        _additionalReservedSpec = additionalReservedSpec;
+        _additionalReservedLabel = string.IsNullOrWhiteSpace(additionalReservedLabel) ? "ميزة أخرى داخل الأداة" : additionalReservedLabel;
+        _targetNameAr = string.IsNullOrWhiteSpace(targetNameAr) ? "هذه المهمة" : targetNameAr;
 
         NvdaHelper.ApplyRtlDefaults(this);
-        Text = "تعيين اختصار عالمي للمهمة";
+        Text = $"تعيين اختصار عالمي — {_targetNameAr}";
         AccessibleName = Text;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -57,7 +66,7 @@ public sealed class HotkeyCaptureDialog : Form
 
         var promptLabel = new Label
         {
-            Text = "اضغط الآن الاختصار الذي تريد تعيينه لهذه المهمة (مثلاً Ctrl + Alt + R)، أو اضغط Escape للإلغاء:",
+            Text = $"اضغط الآن الاختصار الذي تريد تعيينه لـ ({_targetNameAr}) (مثلاً Ctrl + Alt + R)، أو اضغط Escape للإلغاء:",
             Dock = DockStyle.Fill,
             AutoSize = true,
             Padding = new Padding(0, 0, 0, 6)
@@ -172,6 +181,14 @@ public sealed class HotkeyCaptureDialog : Form
             return true;
         }
 
+        if (_additionalReservedSpec != null && _additionalReservedSpec.Equals(spec))
+        {
+            var msgAr = $"الاختصار ({spec.DisplayText}) محجوز حالياً لـ «{_additionalReservedLabel}». اضغط اختصاراً آخر، أو Escape للإلغاء.";
+            _statusLabel.Text = msgAr;
+            NvdaHelper.Announce(this, msgAr, urgent: true);
+            return true;
+        }
+
         // 2. فحص التعارض على مستوى نظام ويندوز (مع استثناء الاختصار المسجل حالياً لنفس المهمة عند التعديل)
         bool isAlreadyOwnedByThisRule = _currentlyOwnedSpec != null && _currentlyOwnedSpec.Equals(spec);
         if (!isAlreadyOwnedByThisRule && OperatingSystem.IsWindows() && IsHandleCreated)
@@ -197,7 +214,7 @@ public sealed class HotkeyCaptureDialog : Form
 
         var confirm = MessageBox.Show(
             this,
-            $"اخترت الاختصار ({spec.DisplayText}) وهو متاح.\r\nهل تريد المتابعة واعتماده لهذه المهمة؟",
+            $"اخترت الاختصار ({spec.DisplayText}) وهو متاح.\r\nهل تريد المتابعة واعتماده لـ ({_targetNameAr})؟",
             "تأكيد الاختصار العالمي",
             MessageBoxButtons.YesNo,
             MessageBoxIcon.Question,

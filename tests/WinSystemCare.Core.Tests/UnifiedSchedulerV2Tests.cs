@@ -264,4 +264,53 @@ public class UnifiedSchedulerV2Tests
         Assert.Contains("يومياً الساعة 21:00", rule.GetFrequencySummaryAr());
         Assert.Contains("Ctrl+Alt+R", rule.GetFrequencySummaryAr());
     }
+
+    [Fact]
+    public void ActiveBackgroundFeature_HungAppRescue_DefaultsAndDisplay()
+    {
+        var settings = new AppSettings();
+        Assert.False(settings.HungAppRescueEnabled);
+        Assert.False(settings.HasAnyActiveBackgroundFeature);
+        Assert.False(settings.UseRamExclusionsInManualClean);
+
+        settings.HungAppRescueEnabled = true;
+        settings.HungAppRescueHotkeyCtrl = true;
+        settings.HungAppRescueHotkeyAlt = true;
+        settings.HungAppRescueHotkeyShift = false;
+        settings.HungAppRescueHotkeyKey = "K";
+
+        Assert.True(settings.HasAnyActiveBackgroundFeature);
+        Assert.Equal("Ctrl+Alt+K", settings.GetHungAppRescueHotkeyDisplayText());
+    }
+
+    [Fact]
+    public void ScheduledTaskRule_CustomRamExclusions_PreservedInExportImport()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"wsc_ram_excl_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var exportPath = Path.Combine(tempDir, "ram-excl.wsctasks");
+            var rule = new ScheduledTaskRule
+            {
+                Name = "تنظيف رام مع استثناءات",
+                Frequency = ScheduleFrequency.Daily,
+                Actions = ScheduledActionFlags.OptimizeRamLight,
+                UseCustomRamExclusions = true,
+                CustomRamExclusions = ["obs64", "chrome"]
+            };
+
+            SchedulerService.ExportRulesToFile([rule], exportPath);
+            var parsed = SchedulerService.ImportRulesFromFile(exportPath);
+
+            Assert.Single(parsed);
+            Assert.True(parsed[0].UseCustomRamExclusions);
+            Assert.Contains("obs64", parsed[0].CustomRamExclusions);
+            Assert.Contains("chrome", parsed[0].CustomRamExclusions);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
 }

@@ -20,6 +20,7 @@ public sealed class SchedulerPanel : UserControl, INavigableSection
     private readonly AppSettings _settings;
     private readonly SettingsStore _settingsStore;
     private readonly SchedulerService _schedulerService;
+    private readonly RamService _ramService;
     private readonly ExecutionLogger _logger;
     private readonly Action<string, bool> _statusCallback;
     private readonly Action? _onRulesChanged;
@@ -53,11 +54,13 @@ public sealed class SchedulerPanel : UserControl, INavigableSection
         ExecutionLogger logger,
         Action<string, bool> statusCallback,
         Action? onRulesChanged = null,
-        Func<string>? getHotkeySummary = null)
+        Func<string>? getHotkeySummary = null,
+        RamService? ramService = null)
     {
         _settings = settings;
         _settingsStore = settingsStore;
         _schedulerService = schedulerService;
+        _ramService = ramService ?? new RamService();
         _logger = logger;
         _statusCallback = statusCallback;
         _onRulesChanged = onRulesChanged;
@@ -536,9 +539,29 @@ public sealed class SchedulerPanel : UserControl, INavigableSection
         return _settings.ScheduledRules.ToList();
     }
 
+    private GlobalHotkeySpec? GetHungAppRescueHotkeySpec()
+    {
+        if (_settings.HungAppRescueEnabled &&
+            GlobalHotkeyHelper.TryCreateSpec(
+                _settings.HungAppRescueHotkeyCtrl,
+                _settings.HungAppRescueHotkeyAlt,
+                _settings.HungAppRescueHotkeyShift,
+                _settings.HungAppRescueHotkeyKey,
+                out var spec,
+                out _))
+        {
+            return spec;
+        }
+        return null;
+    }
+
     private async Task AddRuleAsync()
     {
-        using var dlg = new TaskRuleDialog(existing: null, allExistingRules: _settings.ScheduledRules);
+        using var dlg = new TaskRuleDialog(
+            existing: null,
+            allExistingRules: _settings.ScheduledRules,
+            ramService: _ramService,
+            hungAppRescueHotkey: GetHungAppRescueHotkeySpec());
         if (dlg.ShowDialog(this) != DialogResult.OK)
             return;
 
@@ -557,7 +580,11 @@ public sealed class SchedulerPanel : UserControl, INavigableSection
 
     private async Task EditRuleAsync(ScheduledTaskRule rule)
     {
-        using var dlg = new TaskRuleDialog(rule, _settings.ScheduledRules);
+        using var dlg = new TaskRuleDialog(
+            rule,
+            _settings.ScheduledRules,
+            ramService: _ramService,
+            hungAppRescueHotkey: GetHungAppRescueHotkeySpec());
         if (dlg.ShowDialog(this) != DialogResult.OK)
             return;
 

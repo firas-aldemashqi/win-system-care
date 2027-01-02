@@ -32,16 +32,20 @@ public sealed class TaskRuleDialog : Form
         (ScheduledActionFlags.OptimizeRamLight, "تحسين الرام السريع والآمن"),
         (ScheduledActionFlags.OptimizeRamDeep, "تحسين الرام العميق (متقدم)"),
         (ScheduledActionFlags.OptimizeDrives, "تحسين سرعة الأقراص تلقائياً"),
-        (ScheduledActionFlags.FlushDns, "إنعاش وتنظيف اتصال الإنترنت"),
-        (ScheduledActionFlags.CloseHungOrOpenApp, "إغلاق البرامج العالقة / غير المستجيبة (نافذة الإنقاذ السريع)")
+        (ScheduledActionFlags.FlushDns, "إنعاش وتنظيف اتصال الإنترنت")
     ];
 
     private readonly IReadOnlyList<ScheduledTaskRule> _allExistingRules;
+    private readonly RamService _ramService;
+    private readonly GlobalHotkeySpec? _hungAppRescueHotkey;
     private readonly GlobalHotkeySpec? _originalOwnedHotkey;
 
     private readonly TextBox _nameBox;
     private readonly CheckBox _enabledBox;
     private readonly CheckedListBox _actionsList;
+    private readonly CheckBox _chkUseCustomRamExclusions;
+    private readonly Button _btnSelectRamExclusions;
+    private List<string> _customRamExclusions;
 
     private readonly ComboBox _freqCombo;
     private readonly ComboBox _scopeCombo;
@@ -67,12 +71,19 @@ public sealed class TaskRuleDialog : Form
 
     public ScheduledTaskRule ResultRule { get; private set; }
 
-    public TaskRuleDialog(ScheduledTaskRule? existing = null, IEnumerable<ScheduledTaskRule>? allExistingRules = null)
+    public TaskRuleDialog(
+        ScheduledTaskRule? existing = null,
+        IEnumerable<ScheduledTaskRule>? allExistingRules = null,
+        RamService? ramService = null,
+        GlobalHotkeySpec? hungAppRescueHotkey = null)
     {
         _allExistingRules = allExistingRules?.ToList() ?? [];
+        _ramService = ramService ?? new RamService();
+        _hungAppRescueHotkey = hungAppRescueHotkey;
 
         NvdaHelper.ApplyRtlDefaults(this);
         ResultRule = existing ?? new ScheduledTaskRule { Name = "صيانة النظام التلقائية" };
+        _customRamExclusions = ResultRule.CustomRamExclusions?.ToList() ?? [];
 
         if (existing != null && existing.HasEffectiveGlobalHotkey &&
             GlobalHotkeyHelper.TryCreateSpec(existing.HotkeyCtrl, existing.HotkeyAlt, existing.HotkeyShift, existing.HotkeyKey, out var existingSpec, out _) &&
@@ -89,7 +100,7 @@ public sealed class TaskRuleDialog : Form
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterParent;
         Width = 735;
-        Height = 790;
+        Height = 820;
 
         var layout = new TableLayoutPanel
         {
@@ -99,7 +110,7 @@ public sealed class TaskRuleDialog : Form
             ColumnCount = 1
         };
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 70));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 178));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 212));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 122));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
@@ -129,8 +140,12 @@ public sealed class TaskRuleDialog : Form
         basicTable.Controls.Add(_enabledBox, 2, 0);
         basicGroup.Controls.Add(basicTable);
 
-        // 2. العمليات المطلوب تنفيذها
+        // 2. العمليات المطلوب تنفيذها + استثناءات تحسين الرام لهذه المهمة
         var actionsGroup = new GroupBox { Text = "العمليات التي ستُنفذ تلقائياً (تصفح بالأسهم وحدد بالمسافة)", Dock = DockStyle.Fill, Padding = new Padding(8) };
+        var actionsLayout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
+        actionsLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        actionsLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+
         _actionsList = new CheckedListBox
         {
             Dock = DockStyle.Fill,
@@ -143,7 +158,37 @@ public sealed class TaskRuleDialog : Form
         {
             _actionsList.Items.Add(label, ResultRule.Actions.HasFlag(flag));
         }
-        actionsGroup.Controls.Add(_actionsList);
+        _actionsList.ItemCheck += (_, _) => BeginInvoke(UpdateRamExclusionsUi);
+
+        var ramExclRow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.RightToLeft,
+            WrapContents = false,
+            Padding = new Padding(0, 4, 0, 0)
+        };
+        _chkUseCustomRamExclusions = new CheckBox
+        {
+            Text = "استثناء برامج معينة من تحسين الرام في هذه المهمة",
+            AutoSize = true,
+            Checked = ResultRule.UseCustomRamExclusions,
+            Margin = new Padding(4, 7, 6, 4),
+            AccessibleName = "استثناء برامج معينة من تحسين الرام في هذه المهمة",
+            AccessibleDescription = "يتفعّل هذا الخيار عند اختيار تحسين الرام، ويتيح لك استثناء برامج محددة لا تُقلّص ذاكرتها أثناء تشغيل المهمة"
+        };
+        _chkUseCustomRamExclusions.CheckedChanged += (_, _) => UpdateRamExclusionsUi();
+
+        _btnSelectRamExclusions = NvdaHelper.CreateAccessibleButton(
+            "اختيار البرامج المستثناة...",
+            "فتح قائمة البرامج لاختيار البرامج المستثناة من تحسين الرام في هذه المهمة",
+            (_, _) => OpenRamExclusionsDialog(),
+            205);
+
+        ramExclRow.Controls.AddRange([_chkUseCustomRamExclusions, _btnSelectRamExclusions]);
+
+        actionsLayout.Controls.Add(_actionsList, 0, 0);
+        actionsLayout.Controls.Add(ramExclRow, 0, 1);
+        actionsGroup.Controls.Add(actionsLayout);
 
         // 3. الجدول الزمني + نطاق التشغيل + الاختصار العالمي المستقل
         var scheduleGroup = new GroupBox { Text = "الجدول الزمني ونطاق التشغيل والاختصار العالمي", Dock = DockStyle.Fill, Padding = new Padding(8) };
@@ -325,6 +370,54 @@ public sealed class TaskRuleDialog : Form
 
         UpdateScheduleFieldStates();
         UpdateHotkeyDisplay();
+        UpdateRamExclusionsUi();
+    }
+
+    private bool HasRamActionChecked()
+    {
+        for (int i = 0; i < ActionItems.Length; i++)
+        {
+            if (_actionsList.GetItemChecked(i) &&
+                (ActionItems[i].Flag == ScheduledActionFlags.OptimizeRamLight ||
+                 ActionItems[i].Flag == ScheduledActionFlags.OptimizeRamDeep))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void UpdateRamExclusionsUi()
+    {
+        bool hasRam = HasRamActionChecked();
+        _chkUseCustomRamExclusions.Enabled = hasRam;
+        bool showBtn = hasRam && _chkUseCustomRamExclusions.Checked;
+        _btnSelectRamExclusions.Visible = showBtn;
+        if (showBtn)
+        {
+            var btnText = _customRamExclusions.Count > 0
+                ? $"اختيار البرامج المستثناة ({_customRamExclusions.Count})..."
+                : "اختيار البرامج المستثناة...";
+            _btnSelectRamExclusions.Text = btnText;
+            _btnSelectRamExclusions.AccessibleName = btnText;
+        }
+    }
+
+    private void OpenRamExclusionsDialog()
+    {
+        using var dlg = new RamExclusionsDialog(
+            _ramService,
+            _customRamExclusions,
+            string.IsNullOrWhiteSpace(_nameBox.Text) ? "المهمة المجدولة" : _nameBox.Text.Trim());
+        if (dlg.ShowDialog(this) == DialogResult.OK)
+        {
+            _customRamExclusions = dlg.SelectedExclusions;
+            UpdateRamExclusionsUi();
+            var msg = _customRamExclusions.Count == 0
+                ? "تم مسح قائمة البرامج المستثناة لهذه المهمة."
+                : $"تم تحديد {_customRamExclusions.Count} برنامج مستثنى من تحسين الرام لهذه المهمة.";
+            NvdaHelper.Announce(this, msg);
+        }
     }
 
     private void OnEnableHotkeyCheckedChanged(object? sender, EventArgs e)
@@ -354,7 +447,13 @@ public sealed class TaskRuleDialog : Form
 
     private bool OpenHotkeyCaptureDialog()
     {
-        using var captureDlg = new HotkeyCaptureDialog(_allExistingRules, ResultRule.Id, _originalOwnedHotkey);
+        using var captureDlg = new HotkeyCaptureDialog(
+            _allExistingRules,
+            ResultRule.Id,
+            _originalOwnedHotkey,
+            additionalReservedSpec: _hungAppRescueHotkey,
+            additionalReservedLabel: "أداة إغلاق البرامج العالقة",
+            targetNameAr: string.IsNullOrWhiteSpace(_nameBox.Text) ? "هذه المهمة" : _nameBox.Text.Trim());
         if (captureDlg.ShowDialog(this) == DialogResult.OK && captureDlg.CapturedSpec != null)
         {
             _capturedHotkeySpec = captureDlg.CapturedSpec;
@@ -507,6 +606,9 @@ public sealed class TaskRuleDialog : Form
         ResultRule.OnlyWhenIdle = _conditionsList.GetItemChecked(1);
         ResultRule.NotifyOnCompletion = _conditionsList.GetItemChecked(2);
         ResultRule.NotifyViaScreenReader = _conditionsList.GetItemChecked(3);
+        bool hasRamAction = flags.HasFlag(ScheduledActionFlags.OptimizeRamLight) || flags.HasFlag(ScheduledActionFlags.OptimizeRamDeep);
+        ResultRule.UseCustomRamExclusions = hasRamAction && _chkUseCustomRamExclusions.Checked;
+        ResultRule.CustomRamExclusions = _customRamExclusions.ToList();
 
         DialogResult = DialogResult.OK;
         Close();

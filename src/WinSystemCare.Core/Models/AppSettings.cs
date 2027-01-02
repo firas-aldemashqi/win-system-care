@@ -29,6 +29,28 @@ public sealed class AppSettings
     public int UpdateCheckIntervalHours { get; set; } = 1;
     public string PendingAutoUpdateCompletedVersion { get; set; } = string.Empty;
 
+    // ميزة «أداة إغلاق البرامج العالقة» (تُدار من قسم الرام وتظهر ضمن «الميزات النشطة» في صينية النظام)
+    public bool HungAppRescueEnabled { get; set; } = false;
+    public bool HungAppRescueHotkeyCtrl { get; set; } = true;
+    public bool HungAppRescueHotkeyAlt { get; set; } = true;
+    public bool HungAppRescueHotkeyShift { get; set; } = false;
+    public string HungAppRescueHotkeyKey { get; set; } = "K";
+
+    // تفعيل استثناء برامج معينة في تحسين الرام اليدوي
+    public bool UseRamExclusionsInManualClean { get; set; } = false;
+
+    public bool HasAnyActiveBackgroundFeature => HungAppRescueEnabled;
+
+    public string GetHungAppRescueHotkeyDisplayText()
+    {
+        var parts = new List<string>(4);
+        if (HungAppRescueHotkeyCtrl) parts.Add("Ctrl");
+        if (HungAppRescueHotkeyAlt) parts.Add("Alt");
+        if (HungAppRescueHotkeyShift) parts.Add("Shift");
+        parts.Add(string.IsNullOrWhiteSpace(HungAppRescueHotkeyKey) ? "K" : HungAppRescueHotkeyKey.Trim().ToUpperInvariant());
+        return string.Join("+", parts);
+    }
+
     // قوائم الاستثناءات المخصصة للمستخدم
     public List<string> ExcludedStorageFolders { get; set; } = [];
     public List<string> ExcludedRamProcesses { get; set; } = [];
