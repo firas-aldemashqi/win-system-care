@@ -3,7 +3,7 @@
 ; واجهة عربية أصلية (RTL) متوافقة بالكامل مع قارئ الشاشة NVDA
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.9.5"
+  #define MyAppVersion "2.0.3"
 #endif
 
 #ifndef PublishDir
@@ -66,11 +66,14 @@ Name: "arabic"; MessagesFile: "{#ArabicIslFile}"
 Name: "desktopicon"; Description: "إنشاء اختصار على سطح المكتب"; GroupDescription: "خيارات إضافية:"
 
 [InstallDelete]
-; تنظيف مكتبات التشغيل القديمة قبل نسخ ملفات الإصدار الجديد (يمنع تراكم ~150 ميجابايت عند التبديل من الكاملة إلى الخفيفة)
+; تنظيف مكتبات وملفات التشغيل القديمة بالكامل قبل نسخ ملفات الإصدار الجديد (مع الحفاظ على ملفات إلغاء التثبيت unins*.*)
 Type: files; Name: "{app}\*.dll"
 Type: files; Name: "{app}\*.json"
 Type: files; Name: "{app}\*.pdb"
+Type: files; Name: "{app}\*.xml"
+Type: files; Name: "{app}\WinSystemCare.exe"
 Type: files; Name: "{app}\edition.txt"
+Type: filesandordirs; Name: "{app}\runtimes"
 ; إذا ألغى المستخدم خيار اختصار سطح المكتب أثناء إعادة التثبيت، يُزال الاختصار القديم تلقائياً
 Type: files; Name: "{autodesktop}\أداة صيانة النظام.lnk"; Check: not WizardIsTaskSelected('desktopicon')
 
@@ -102,6 +105,14 @@ Filename: "{app}\WinSystemCare.exe"; Flags: nowait skipifnotsilent; Check: Shoul
 Filename: "powershell.exe"; Parameters: "-NoProfile -NonInteractive -Command ""Get-ScheduledTask -TaskPath '\WinSystemCare\' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false -ErrorAction SilentlyContinue; try {{ $svc = New-Object -ComObject Schedule.Service; $svc.Connect(); $svc.GetFolder('\').DeleteFolder('WinSystemCare', 0) } catch {{}"""; Flags: runhidden; RunOnceId: "RemoveWinSystemCareTasks"
 
 [Code]
+const
+  UninstallRegKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{A8E9423B-5C3D-4B21-9A77-28C4197D6E10}_is1';
+
+var
+  GInstalledVersion: string;
+  GIsExistingInstall: Boolean;
+  GVersionCompare: Integer;
+
 function ShouldLaunchAfterSilentUpgrade: Boolean;
 var
   I: Integer;
@@ -114,6 +125,110 @@ begin
       Result := True;
       Exit;
     end;
+  end;
+end;
+
+function ParseVersionPart(var S: string): Integer;
+var
+  DotPos: Integer;
+  PartStr: string;
+begin
+  DotPos := Pos('.', S);
+  if DotPos > 0 then
+  begin
+    PartStr := Copy(S, 1, DotPos - 1);
+    Delete(S, 1, DotPos);
+  end
+  else
+  begin
+    PartStr := S;
+    S := '';
+  end;
+  Result := StrToIntDef(Trim(PartStr), 0);
+end;
+
+function CompareVersionStrings(V1, V2: string): Integer;
+var
+  I, P1, P2: Integer;
+begin
+  Result := 0;
+  for I := 1 to 4 do
+  begin
+    P1 := ParseVersionPart(V1);
+    P2 := ParseVersionPart(V2);
+    if P1 < P2 then
+    begin
+      Result := -1;
+      Exit;
+    end
+    else if P1 > P2 then
+    begin
+      Result := 1;
+      Exit;
+    end;
+  end;
+end;
+
+function InitializeSetup(): Boolean;
+var
+  CurrentSetupVer, Msg: string;
+  DefBtn: Integer;
+begin
+  Result := True;
+  GInstalledVersion := '';
+  GIsExistingInstall := False;
+  GVersionCompare := 0;
+
+  if RegQueryStringValue(HKLM, UninstallRegKey, 'DisplayVersion', GInstalledVersion) and
+     (Trim(GInstalledVersion) <> '') then
+  begin
+    GIsExistingInstall := True;
+    CurrentSetupVer := '{#MyAppVersion}';
+    GVersionCompare := CompareVersionStrings(CurrentSetupVer, GInstalledVersion);
+
+    if not WizardSilent then
+    begin
+      if GVersionCompare > 0 then
+      begin
+        Msg :=
+          'أداة صيانة النظام مثبّتة حالياً على جهازك بالإصدار ' + GInstalledVersion + '.' + #13#10 +
+          'هل تريد تحديثها الآن إلى الإصدار ' + CurrentSetupVer + '؟' + #13#10#13#10 +
+          'سيقوم المعالج تلقائياً بتنظيف المكتبات والملفات القديمة غير المستخدمة واستبدالها بملفات الإصدار الجديد مع الحفاظ على إعداداتك ومهامك المجدولة.';
+        DefBtn := MB_DEFBUTTON1;
+      end
+      else if GVersionCompare = 0 then
+      begin
+        Msg :=
+          'أداة صيانة النظام مثبّتة بالفعل على جهازك بنفس الإصدار (' + GInstalledVersion + ').' + #13#10 +
+          'هل تريد إعادة تثبيتها وتنظيف وإصلاح ملفاتها الآن؟';
+        DefBtn := MB_DEFBUTTON1;
+      end
+      else
+      begin
+        Msg :=
+          'يوجد على جهازك إصدار أحدث من أداة صيانة النظام (' + GInstalledVersion + ').' + #13#10 +
+          'هل تريد حقاً استبداله بالإصدار الأقدم (' + CurrentSetupVer + ')؟';
+        DefBtn := MB_DEFBUTTON2;
+      end;
+
+      if MsgBox(Msg, mbConfirmation, MB_YESNO or DefBtn) <> IDYES then
+      begin
+        Result := False;
+        Exit;
+      end;
+    end;
+  end;
+end;
+
+procedure InitializeWizard();
+begin
+  if GIsExistingInstall and (GVersionCompare > 0) then
+  begin
+    WizardForm.WelcomeLabel1.Caption := 'تحديث أداة صيانة النظام إلى الإصدار {#MyAppVersion}';
+    WizardForm.WelcomeLabel2.Caption :=
+      'تم اكتشاف الإصدار ' + GInstalledVersion + ' مثبّتاً على جهازك.' + #13#10#13#10 +
+      'سيقوم هذا المعالج بترقية الأداة إلى الإصدار {#MyAppVersion} وتنظيف الملفات والمكتبات القديمة تلقائياً مع الحفاظ الكامل على إعداداتك.' + #13#10#13#10 +
+      'اضغط «التالي» للمتابعة، أو «إلغاء الأمر» للخروج.';
   end;
 end;
 
